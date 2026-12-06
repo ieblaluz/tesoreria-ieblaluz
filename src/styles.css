@@ -769,3 +769,18 @@ th.ordenable:hover { color: var(--primario); }
 .presupuesto .col-check { width: 36px; text-align: center; }
 .presupuesto .col-check input { width: 17px; height: 17px; cursor: pointer; }
 .presupuesto tr.fila-marcada > td { background: color-mix(in srgb, var(--primario) 8%, transparent); }
+
+/* ---------- Caja: franja del total con diezmos y ofrendas ---------- */
+.pantalla { grid-template-columns: auto 1fr; align-items: center; gap: .15rem 2rem; }
+.pantalla .pantalla-total { display: grid; gap: .15rem; }
+.pantalla .pantalla-total > span { font-size: .85rem; opacity: .7; }
+.pantalla-grupos { justify-self: end; margin: 0; display: grid; gap: .45rem;
+  min-width: 215px; padding-left: 1.6rem; border-left: 1px solid rgba(255, 255, 255, .16); }
+.pantalla-grupos > div { display: flex; justify-content: space-between; gap: 1.6rem; align-items: baseline; }
+.pantalla-grupos dt { font-size: .95rem; opacity: .72; }
+.pantalla-grupos dd { margin: 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .pantalla { grid-template-columns: 1fr; gap: .9rem; }
+  .pantalla-grupos { justify-self: stretch; min-width: 0; padding: .8rem 0 0;
+    border-left: 0; border-top: 1px solid rgba(255, 255, 255, .16); }
+}
