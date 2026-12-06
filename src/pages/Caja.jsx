@@ -269,9 +269,10 @@ export default function Caja({ perfil, config, esTesorero, puede, ir }) {
 
   const total = lineasVista.reduce((s, l) => s + Number(l.monto), 0)
   const porMedio = (md) => lineasVista.filter((l) => l.medio === md).reduce((s, l) => s + Number(l.monto), 0)
-  const porGrupo = Object.entries(lineasVista.reduce((acc, l) => {
-    acc[l.grupo] = (acc[l.grupo] || 0) + Number(l.monto); return acc
-  }, {}))
+  // Para el conteo del momento basta con separar diezmos de todo lo demás
+  const totalDiezmos = lineasVista.filter((l) => (l.grupo || '').toUpperCase() === 'DIEZMOS')
+    .reduce((s, l) => s + Number(l.monto), 0)
+  const totalOfrendas = total - totalDiezmos
 
   return (
     <section className="pagina caja">
@@ -399,18 +400,19 @@ export default function Caja({ perfil, config, esTesorero, puede, ir }) {
 
         <div className="caja-ticket">
           <div className="pantalla">
-            <span>Total {turno.toLowerCase()} · {fecha.split('-').reverse().join('/')}</span>
-            <output>{dinero(total)}</output>
-            <div className="pantalla-medios">
-              <span>Efectivo {dinero(porMedio('Efectivo'))}</span>
-              <span>Banco {dinero(porMedio('Banco'))}</span>
+            <div className="pantalla-total">
+              <span>Total {turno.toLowerCase()} · {fecha.split('-').reverse().join('/')}</span>
+              <output>{dinero(total)}</output>
+              <div className="pantalla-medios">
+                <span>Efectivo {dinero(porMedio('Efectivo'))}</span>
+                <span>Banco {dinero(porMedio('Banco'))}</span>
+              </div>
             </div>
+            <dl className="pantalla-grupos">
+              <div><dt>Diezmos</dt><dd>{dinero(totalDiezmos)}</dd></div>
+              <div><dt>Ofrendas</dt><dd>{dinero(totalOfrendas)}</dd></div>
+            </dl>
           </div>
-          {porGrupo.length > 1 && (
-            <ul className="desglose">
-              {porGrupo.map(([g, v]) => <li key={g}><span>{g}</span><span>{dinero(v)}</span></li>)}
-            </ul>
-          )}
           <ol className="ticket-lineas">
             {lineasVista.length === 0 && <li className="tenue">Todavía no hay ingresos registrados en este culto.</li>}
             {lineasVista.map((l) => (
