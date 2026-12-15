@@ -784,3 +784,49 @@ th.ordenable:hover { color: var(--primario); }
   .pantalla-grupos { justify-self: stretch; min-width: 0; padding: .8rem 0 0;
     border-left: 0; border-top: 1px solid rgba(255, 255, 255, .16); }
 }
+
+/* ---------- Presupuesto: análisis en porcentajes ---------- */
+.pestanas-compactas { margin: 0; }
+.analisis-pres { display: grid; gap: .9rem; }
+.analisis-rejilla { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.tarjeta-grafico h2 { font-size: 1rem; margin: 0 0 .2rem; }
+.tarjeta-grafico { display: grid; gap: .5rem; }
+
+.grafico-anillo { display: grid; grid-template-columns: 170px 1fr; gap: 1rem; align-items: center; }
+.grafico-anillo svg { width: 100%; height: auto; }
+.grafico-anillo .trozo { transition: stroke-width .12s ease; }
+.grafico-anillo .trozo.clic { cursor: pointer; }
+.anillo-cifra { text-anchor: middle; font-size: 20px; font-weight: 800; fill: var(--tinta, #101828); }
+.anillo-pie { text-anchor: middle; font-size: 8px; fill: var(--tenue, #667085); letter-spacing: .04em; }
+
+.leyenda { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; max-height: 190px; overflow-y: auto; }
+.leyenda li { display: flex; align-items: center; gap: .5rem; font-size: .88rem; padding: .12rem .25rem; border-radius: 5px; }
+.leyenda li.sel { background: var(--suave, #F2F4F7); }
+.leyenda .punto { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+.leyenda-nombre { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leyenda b { font-variant-numeric: tabular-nums; }
+
+.medidor { display: grid; justify-items: center; gap: .2rem; }
+.medidor svg { width: 190px; height: auto; }
+.medidor-cifra { text-anchor: middle; font-size: 22px; font-weight: 800; }
+.medidor-nota { text-align: center; margin: 0; }
+
+.conteos { list-style: none; margin: .3rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: .4rem; text-align: center; }
+.conteos li { display: grid; gap: .1rem; padding: .45rem .2rem; border-radius: 8px; background: var(--suave, #F2F4F7); }
+.conteos b { font-size: 1.25rem; }
+.conteos span { font-size: .72rem; color: var(--tenue, #667085); line-height: 1.2; }
+
+.grafico-lineas svg { width: 100%; height: auto; }
+.grafico-lineas .eje { font-size: 7px; fill: var(--tenue, #667085); text-anchor: end; }
+.grafico-lineas .eje-x { text-anchor: middle; }
+.muestra { display: inline-block; width: 16px; height: 0; border-top: 2px solid #1F3A5F; margin: 0 .35rem 0 .9rem; vertical-align: middle; }
+.muestra:first-child { margin-left: 0; }
+.muestra-raya { border-top: 2px dashed #98A2B3; }
+
+@media (max-width: 900px) {
+  .analisis-rejilla { grid-template-columns: 1fr; }
+  .grafico-anillo { grid-template-columns: 1fr; justify-items: center; }
+  .grafico-anillo svg { max-width: 210px; }
+  .leyenda { width: 100%; max-height: none; }
+  .conteos { grid-template-columns: repeat(2, 1fr); }
+}
