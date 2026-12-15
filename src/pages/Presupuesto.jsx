@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase, dinero, aNumero, mensajeError } from '../supabase'
 import { Aviso, Campo, Modal, Cargando, InputMonto, fmtMonto } from '../components/ui'
 import useConfirmar from '../components/Confirmar'
+import AnalisisPresupuesto from '../components/AnalisisPresupuesto'
 
 // Redondeo del importe resultante tras aplicar el porcentaje
 const REDONDEOS = [
@@ -23,6 +24,7 @@ export default function Presupuesto() {
   const [subcuentas, setSubcuentas] = useState([])
   const [editando, setEditando] = useState(null)
   const [copia, setCopia] = useState(null)
+  const [vista, setVista] = useState('partidas')
   const [sel, setSel] = useState(null) // null = sin seleccionar · Set de ids cuando está activo
   const [msg, setMsg] = useState(null)
   const [confirmar, dialogo] = useConfirmar()
@@ -137,7 +139,13 @@ export default function Presupuesto() {
           {anios.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
         <span className="espacio" />
-        {seleccionando ? (
+        <div className="pestanas pestanas-compactas" role="tablist">
+          {[['partidas', 'Partidas'], ['analisis', 'Análisis']].map(([id, t]) => (
+            <button key={id} role="tab" aria-selected={vista === id} className={vista === id ? 'sel' : ''}
+              onClick={() => { setVista(id); setSel(null) }}>{t}</button>
+          ))}
+        </div>
+        {vista === 'analisis' ? null : seleccionando ? (
           <>
             <button className="btn btn-suave" onClick={() => setSel(null)}>Cancelar selección</button>
             <button className="btn btn-peligro" onClick={borrarLote} disabled={!seleccionadas.length}>
@@ -160,6 +168,10 @@ export default function Presupuesto() {
         </p>
       )}
       <Aviso tipo={msg?.t} onCerrar={() => setMsg(null)}>{msg?.m}</Aviso>
+
+      {vista === 'analisis' ? (
+        !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} />
+      ) : (<>
 
       {!filas ? <Cargando /> : filas.length === 0 ? (
         <p className="vacio">No hay presupuesto para {anio}. Añade partidas o copia el de otro año.</p>
@@ -215,6 +227,8 @@ export default function Presupuesto() {
           </table>
         </div>
       )}
+
+      </>)}
 
       {editando && (
         <Modal titulo={editando.id ? `Editar partida ${anio}` : `Nueva partida ${anio}`} onCerrar={() => setEditando(null)}>
