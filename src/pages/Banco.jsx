@@ -32,11 +32,15 @@ export default function Banco({ ir, puede }) {
   const refArchivo = useRef(null)
 
   const cargar = useCallback(async () => {
-    const [mb, ex] = await Promise.all([
+    // Las facturas pendientes se releen siempre: una que se acaba de pagar
+    // ya no debe proponerse para otro apunte del extracto
+    const [mb, ex, pg] = await Promise.all([
       traerTodo(() => supabase.from('movimientos_banco').select('*').order('fecha').order('id')),
       supabase.from('extractos').select('*').order('importado_en', { ascending: false }).limit(12).then((r) => r.data || []),
+      supabase.from('v_gastos').select('id,fecha,concepto,monto,proveedor,proveedor_id,subcuenta_id,autorizador_id,factura')
+        .is('fecha_pago', null).then((r) => r.data || []),
     ])
-    setFilas(mb); setExtractos(ex)
+    setFilas(mb); setExtractos(ex); setPendientesGasto(pg)
   }, [])
 
   useEffect(() => {
@@ -53,8 +57,6 @@ export default function Banco({ ir, puede }) {
     ]).then(([hermanos, grupos, pagadores, subcuentas, cuentas, proveedores, autorizadores]) =>
       setCat({ hermanos, grupos, pagadores, subcuentas, cuentas, proveedores, autorizadores }))
     supabase.from('reglas_banco').select('*').order('veces', { ascending: false }).then(({ data }) => setReglas(data || []))
-    supabase.from('v_gastos').select('id,fecha,concepto,monto,proveedor,proveedor_id,subcuenta_id,autorizador_id,factura').is('fecha_pago', null)
-      .then(({ data }) => setPendientesGasto(data || []))
     supabase.from('pagos_programados').select('*, proveedores(nombre)').eq('activo', true).then(({ data }) => setProgramados(data || []))
     supabase.from('gastos').select('proveedor_id,subcuenta_id,autorizador_id,fecha').not('proveedor_id', 'is', null)
       .order('fecha', { ascending: false }).limit(600)
@@ -173,6 +175,9 @@ export default function Banco({ ir, puede }) {
       p_pagador: p.pagador_id || null, p_turno: p.turno || 'Mañana', p_subcuenta: p.subcuenta_id || null,
       p_proveedor: p.proveedor_id || null, p_autorizador: p.autorizador_id || null, p_factura: p.factura || null,
       p_referencia: m.referencia || null,
+      // Si el apunte se enlaza con una factura ya registrada como pendiente,
+      // se envía su id para marcarla como pagada en vez de crear un gasto nuevo
+      p_gasto: p.gastoExistente?.id || null,
     })
     if (error) throw error
     if (!silencioso) await aprender(m, p)
@@ -244,9 +249,18 @@ export default function Banco({ ir, puede }) {
     if (!ok) return
     setCargando('Registrando…')
     let n = 0, fallos = 0
+    // Una misma factura pendiente no puede pagarse con dos apuntes distintos
+    const facturasUsadas = new Set()
+    let saltadas = 0
     for (const m of listos) {
-      try { await conciliar(m, propuesta(m)); n++ } catch { fallos++ }
+      const p = propuesta(m)
+      if (p.gastoExistente) {
+        if (facturasUsadas.has(p.gastoExistente.id)) { saltadas++; continue }
+        facturasUsadas.add(p.gastoExistente.id)
+      }
+      try { await conciliar(m, p); n++ } catch { fallos++ }
     }
+    if (saltadas) fallos += saltadas
     setCargando('')
     setMsg({ t: fallos ? 'error' : 'ok', m: `${n} movimientos registrados${fallos ? ` · ${fallos} con error, revísalos` : ''}.` })
     cargar()
