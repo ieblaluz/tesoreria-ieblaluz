@@ -61,7 +61,7 @@ function Anillo({ datos, onElegir, vacio = 'Sin datos.' }) {
 }
 
 // ---------- Medidor de ejecución ----------
-function Medidor({ ejecutado, ritmo, titulo }) {
+function Medidor({ ejecutado, ritmo, titulo, anual = true }) {
   const R = 54, C = Math.PI * R // media circunferencia
   const tope = Math.min(ejecutado, 100)
   const color = ejecutado > 100 ? '#B42318' : ejecutado >= 80 ? '#B7791F' : '#2F855A'
@@ -73,16 +73,16 @@ function Medidor({ ejecutado, ritmo, titulo }) {
         <path d="M16 70 A54 54 0 0 1 124 70" fill="none" stroke="#E4E7EC" strokeWidth="16" strokeLinecap="round" />
         <path d="M16 70 A54 54 0 0 1 124 70" fill="none" stroke={color} strokeWidth="16" strokeLinecap="round"
           strokeDasharray={`${(tope / 100) * C} ${C}`} />
-        <line x1={70 + 44 * Math.cos(rad)} y1={70 + 44 * Math.sin(rad)}
+        {anual && <line x1={70 + 44 * Math.cos(rad)} y1={70 + 44 * Math.sin(rad)}
           x2={70 + 62 * Math.cos(rad)} y2={70 + 62 * Math.sin(rad)}
-          stroke="#101828" strokeWidth="2.5" strokeLinecap="round" />
+          stroke="#101828" strokeWidth="2.5" strokeLinecap="round" />}
         <text x="70" y="62" className="medidor-cifra" style={{ fill: color }}>{pc0(ejecutado)}</text>
       </svg>
       <p className="tenue nota medidor-nota">
-        {titulo} · el año va por el <b>{pc0(ritmo)}</b>
-        <br />
-        {ejecutado > ritmo + 5 ? 'Vas por delante de lo previsto.'
-          : ejecutado < ritmo - 5 ? 'Vas por debajo de lo previsto.' : 'Vas al ritmo previsto.'}
+        {titulo}
+        {anual && <>{' '}· el año va por el <b>{pc0(ritmo)}</b><br />
+          {ejecutado > ritmo + 5 ? 'Vas por delante de lo previsto.'
+            : ejecutado < ritmo - 5 ? 'Vas por debajo de lo previsto.' : 'Vas al ritmo previsto.'}</>}
       </p>
     </div>
   )
@@ -125,7 +125,7 @@ function Lineas({ serie, ritmoMes }) {
 }
 
 // ---------- Vista principal ----------
-export default function AnalisisPresupuesto({ filas, anio }) {
+export default function AnalisisPresupuesto({ filas, anio, plan }) {
   const [gastos, setGastos] = useState(null)
   const [error, setError] = useState('')
   const [cuenta, setCuenta] = useState('')   // nro de cuenta elegida, '' = todo
@@ -133,12 +133,12 @@ export default function AnalisisPresupuesto({ filas, anio }) {
 
   useEffect(() => {
     setGastos(null); setError('')
-    // Solo lo realmente pagado: un gasto pendiente todavía no consume presupuesto
+    if (!plan?.id) return setGastos([])
+    // Solo lo realmente pagado y solo lo imputado a este plan
     traerTodo(() => supabase.from('v_gastos').select('subcuenta_id,mes,monto,nro_cuenta')
-      .gte('fecha', `${anio}-01-01`).lte('fecha', `${anio}-12-31`)
-      .not('fecha_pago', 'is', null).order('id'))
+      .eq('plan_id', plan.id).not('fecha_pago', 'is', null).order('id'))
       .then(setGastos).catch((e) => setError(mensajeError(e)))
-  }, [anio])
+  }, [plan?.id])
 
   const cuentas = useMemo(() => {
     const m = new Map()
@@ -158,13 +158,14 @@ export default function AnalisisPresupuesto({ filas, anio }) {
     ? { nombre: `${subSel.nro_subcuenta} · ${subSel.subcuenta}`, monto: Number(subSel.monto), ejecutado: Number(subSel.ejecutado), ids: [subSel.subcuenta_id] }
     : cuentaSel
       ? { nombre: `${cuentaSel.nro} · ${cuentaSel.nombre}`, monto: cuentaSel.monto, ejecutado: cuentaSel.ejecutado, ids: cuentaSel.subs.map((s) => s.subcuenta_id) }
-      : { nombre: `Todo el presupuesto ${anio}`, monto: suma(filas.map((f) => f.monto)), ejecutado: suma(filas.map((f) => f.ejecutado)), ids: filas.map((f) => f.subcuenta_id) }
+      : { nombre: plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : 'Todo el presupuesto', monto: suma(filas.map((f) => f.monto)), ejecutado: suma(filas.map((f) => f.ejecutado)), ids: filas.map((f) => f.subcuenta_id) }
 
   const ejecutadoPc = ambito.monto > 0 ? (ambito.ejecutado / ambito.monto) * 100 : 0
 
   // Ritmo del año: si el año ya terminó, 100 %; si aún no ha empezado, 0 %
   const hoyD = new Date()
-  const ritmo = anio < hoyD.getFullYear() ? 100 : anio > hoyD.getFullYear() ? 0
+  const anual = plan?.tipo === 'ordinario'
+  const ritmo = !anual ? 100 : anio < hoyD.getFullYear() ? 100 : anio > hoyD.getFullYear() ? 0
     : ((hoyD - new Date(anio, 0, 1)) / (new Date(anio + 1, 0, 1) - new Date(anio, 0, 1))) * 100
   const mesActual = anio === hoyD.getFullYear() ? hoyD.getMonth() : 11
 
@@ -204,7 +205,7 @@ export default function AnalisisPresupuesto({ filas, anio }) {
     else if (t.id) setSub(t.id)
   }
 
-  if (!filas.length) return <p className="vacio">No hay presupuesto para {anio}.</p>
+  if (!filas.length) return <p className="vacio">Este plan no tiene partidas todavía.</p>
 
   return (
     <div className="analisis-pres">
@@ -236,7 +237,7 @@ export default function AnalisisPresupuesto({ filas, anio }) {
       <div className="analisis-rejilla">
         <section className="panel tarjeta-grafico">
           <h2>Ejecución</h2>
-          <Medidor ejecutado={ejecutadoPc} ritmo={ritmo} titulo="Del presupuesto consumido" />
+          <Medidor ejecutado={ejecutadoPc} ritmo={ritmo} anual={anual} titulo="Del presupuesto consumido" />
           <ul className="conteos">
             <li><b>{cuenta_('excedida')}</b><span>excedidas</span></li>
             <li><b>{cuenta_('aviso')}</b><span>por encima del 80 %</span></li>
@@ -245,10 +246,12 @@ export default function AnalisisPresupuesto({ filas, anio }) {
           </ul>
         </section>
 
-        <section className="panel tarjeta-grafico">
-          <h2>Evolución del año</h2>
-          {!gastos ? <Cargando /> : <Lineas serie={serie} ritmoMes={mesActual} />}
-        </section>
+        {anual && (
+          <section className="panel tarjeta-grafico">
+            <h2>Evolución del año</h2>
+            {!gastos ? <Cargando /> : <Lineas serie={serie} ritmoMes={mesActual} />}
+          </section>
+        )}
 
         {!subSel && (
           <>
