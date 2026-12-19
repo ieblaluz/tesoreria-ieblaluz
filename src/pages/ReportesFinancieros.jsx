@@ -574,22 +574,26 @@ export function PresupuestoAnual({ config }) {
         .eq('plan_id', planSel.id),
       gastosDe(desde, hasta)])
     if (error) throw error
-    // Solo los gastos imputados a este plan
-    const gas = gasTodos.filter((g) => g.plan_id === planSel.id)
+    // Solo los gastos imputados a este plan. Lo pendiente de pago se cuenta aparte:
+    // una factura registrada pero no pagada todavía no consume presupuesto.
+    const delPlan = gasTodos.filter((g) => g.plan_id === planSel.id)
+    const gas = delPlan.filter((g) => g.fecha_pago)
+    const porPagar = delPlan.filter((g) => !g.fecha_pago)
     const m = new Map()
     const fila = (x) => {
-      if (!m.has(x.subcuenta_id)) m.set(x.subcuenta_id, { cta: x.nro_cuenta, ministerio: x.ministerio, sub: x.nro_subcuenta, nombre: x.subcuenta, meses: Array(12).fill(0), pre: 0 })
+      if (!m.has(x.subcuenta_id)) m.set(x.subcuenta_id, { cta: x.nro_cuenta, ministerio: x.ministerio, sub: x.nro_subcuenta, nombre: x.subcuenta, meses: Array(12).fill(0), pre: 0, pend: 0 })
       return m.get(x.subcuenta_id)
     }
     for (const p of pres || []) fila(p).pre += Number(p.monto)
     for (const g of gas) fila(g).meses[g.mes - 1] += Number(g.monto)
+    for (const g of porPagar) fila(g).pend += Number(g.monto)
     const ctasSel = cuentas.filter((c) => f.cuentas.includes(c.id)).map((c) => c.nro)
     const subSel = subcuentas.filter((x) => f.subcuentas.includes(x.id)).map((x) => x.nro)
     const filas = [...m.values()]
       .filter((x) => (!ctasSel.length || ctasSel.includes(x.cta)) && (!subSel.length || subSel.includes(x.sub)))
       .sort((a, b) => a.cta - b.cta || a.sub - b.sub)
     const totMes = MESES.map((_, i) => suma(filas.map((x) => x.meses[i])))
-    const totG = suma(totMes), totP = suma(filas.map((x) => x.pre))
+    const totG = suma(totMes), totP = suma(filas.map((x) => x.pre)), totPend = suma(filas.map((x) => x.pend))
     return {
       titulo: esExtra ? `Presupuesto · ${planSel.nombre}` : 'Presupuesto anual',
       hoja: esExtra ? planSel.nombre.slice(0, 28) : `Presupuesto ${anio}`, horizontal: true, compacto: true,
@@ -600,14 +604,14 @@ export function PresupuestoAnual({ config }) {
       tablas: [{
         columnas: [{ t: 'Cta', ancho: 6 }, { t: 'Ministerio', ancho: 26 }, { t: 'Subcta', ancho: 7 }, { t: 'Subcuenta', ancho: 30 },
           ...MESES.map((n) => ({ t: n, tipo: 'dinero', ancho: 11 })),
-          { t: 'Total gastos', tipo: 'dinero' }, { t: 'Presupuesto', tipo: 'dinero' }, { t: 'Saldo', tipo: 'dinero' }],
+          { t: 'Pagado', tipo: 'dinero' }, { t: 'Pendiente', tipo: 'dinero' }, { t: 'Presupuesto', tipo: 'dinero' }, { t: 'Saldo', tipo: 'dinero' }],
         vacio: 'No hay partidas ni gastos en este presupuesto.',
         filas: [
           ...filas.map((x) => {
             const g = suma(x.meses)
-            return { celdas: [String(x.cta), x.ministerio, String(x.sub), x.nombre, ...x.meses.map(r2), r2(g), r2(x.pre), r2(x.pre - g)] }
+            return { celdas: [String(x.cta), x.ministerio, String(x.sub), x.nombre, ...x.meses.map(r2), r2(g), r2(x.pend), r2(x.pre), r2(x.pre - g)] }
           }),
-          { celdas: ['Totales', '', '', '', ...totMes.map(r2), r2(totG), r2(totP), r2(totP - totG)], tipo: 'total' },
+          { celdas: ['Totales', '', '', '', ...totMes.map(r2), r2(totG), r2(totPend), r2(totP), r2(totP - totG)], tipo: 'total' },
         ],
       }],
     }
@@ -615,7 +619,7 @@ export function PresupuestoAnual({ config }) {
 
   return (
     <SeccionReporte construir={construir} config={config}
-      nota="Saldo = presupuesto − gastos. Un saldo negativo indica que se superó lo presupuestado. Los presupuestos extraordinarios recogen todos sus gastos, sean del año que sean.">
+      nota="Las columnas de los meses y «Pagado» recogen solo lo que ya se ha pagado; las facturas registradas sin pagar van en «Pendiente» y no restan del saldo. Los presupuestos extraordinarios recogen todos sus gastos, sean del año que sean.">
       <Campo etiqueta="Presupuesto">
         <select value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>
           <option value="">Ordinario del año elegido</option>
