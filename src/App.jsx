@@ -101,8 +101,12 @@ export default function App() {
     cargarConfig()
     supabase.auth.getSession().then(({ data }) => { hayUsuario.current = !!data.session; setSesion(data.session) })
     const { data: { subscription } } = supabase.auth.onAuthStateChange((evento, s) => {
-      // Al iniciar sesión (no al recargar la página) siempre se empieza en Inicio
-      if (evento === 'SIGNED_IN' && !hayUsuario.current) { irAInicio(); setBloqueo(null); ultimaActividad.current = Date.now() }
+      // Supabase también emite SIGNED_IN al recargar la página, al restaurar la sesión
+      // guardada. Solo es un inicio de sesión de verdad si Login marcó la sesión como
+      // abierta; si no, se respeta el bloqueo en lugar de quitarlo al recargar.
+      if (evento === 'SIGNED_IN' && !hayUsuario.current && estaAbierta()) {
+        irAInicio(); setBloqueo(null); ultimaActividad.current = Date.now()
+      }
       hayUsuario.current = !!s
       setSesion(s)
     })
