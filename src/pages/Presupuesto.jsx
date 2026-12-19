@@ -16,6 +16,19 @@ const redondear = (n, id) => {
   return Math.round(n / paso) * paso
 }
 
+// Barra de avance: lo pagado en color y, a continuación, lo pendiente de pago en trama
+function Barra({ monto, ejecutado, pendiente }) {
+  const trozo = (v) => (monto > 0 ? Math.max(0, Math.min(100, (v / monto) * 100)) : v > 0 ? 100 : 0)
+  const pag = trozo(ejecutado)
+  const pen = Math.min(100 - pag, trozo(pendiente))
+  return (
+    <span className={'avance' + (monto - ejecutado < 0 ? ' excedido' : '')}>
+      <span style={{ width: `${pag}%` }} />
+      {pen > 0 && <span className="avance-pendiente" style={{ width: `${pen}%` }} />}
+    </span>
+  )
+}
+
 export default function Presupuesto() {
   const anioActual = new Date().getFullYear()
   const [anio, setAnio] = useState(anioActual)
@@ -53,12 +66,13 @@ export default function Presupuesto() {
     const g = []
     for (const f of filas || []) {
       let c = g.find((x) => x.nro === f.nro_cuenta)
-      if (!c) g.push(c = { nro: f.nro_cuenta, nombre: f.ministerio, filas: [], monto: 0, ejecutado: 0 })
-      c.filas.push(f); c.monto += Number(f.monto); c.ejecutado += Number(f.ejecutado)
+      if (!c) g.push(c = { nro: f.nro_cuenta, nombre: f.ministerio, filas: [], monto: 0, ejecutado: 0, pendiente: 0 })
+      c.filas.push(f); c.monto += Number(f.monto); c.ejecutado += Number(f.ejecutado); c.pendiente += Number(f.pendiente || 0)
     }
     return g
   }, [filas])
-  const tot = grupos.reduce((a, c) => ({ monto: a.monto + c.monto, ejecutado: a.ejecutado + c.ejecutado }), { monto: 0, ejecutado: 0 })
+  const tot = grupos.reduce((a, c) => ({ monto: a.monto + c.monto, ejecutado: a.ejecutado + c.ejecutado, pendiente: a.pendiente + c.pendiente }),
+    { monto: 0, ejecutado: 0, pendiente: 0 })
 
   async function guardar(e) {
     e.preventDefault()
@@ -186,7 +200,7 @@ export default function Presupuesto() {
                     onChange={(e) => alternar(idsTodos, e.target.checked)} />
                 </th>
               )}
-              <th>Subcuenta</th><th className="num">Presupuestado</th><th className="num">Ejecutado</th><th className="num">Diferencia</th><th className="col-avance">Avance</th>
+              <th>Subcuenta</th><th className="num">Presupuestado</th><th className="num">Pagado</th><th className="num">Pendiente</th><th className="num">Diferencia</th><th className="col-avance">Avance</th>
             </tr></thead>
             {grupos.map((c) => (
               <tbody key={c.nro}>
@@ -200,8 +214,9 @@ export default function Presupuesto() {
                   )}
                   <td>{c.nro} · {c.nombre}</td><td className="num">{dinero(c.monto)}</td>
                   <td className="num">{dinero(c.ejecutado)}</td>
+                  <td className={'num' + (c.pendiente ? ' pend' : '')}>{c.pendiente ? dinero(c.pendiente) : '–'}</td>
                   <td className={'num' + (c.monto - c.ejecutado < 0 ? ' neg' : '')}>{dinero(c.monto - c.ejecutado)}</td>
-                  <td className="col-avance"><span className="avance"><span style={{ width: `${pct(c.ejecutado, c.monto)}%` }} /></span></td>
+                  <td className="col-avance"><Barra monto={c.monto} ejecutado={c.ejecutado} pendiente={c.pendiente} /></td>
                 </tr>
                 {c.filas.map((f) => (
                   <tr key={f.id} className={'clic' + (marcada(f.id) ? ' fila-marcada' : '')}
@@ -216,13 +231,14 @@ export default function Presupuesto() {
                     )}
                     <td className="sangria">{f.nro_subcuenta} · {f.subcuenta}</td>
                     <td className="num">{dinero(f.monto)}</td><td className="num">{dinero(f.ejecutado)}</td>
+                    <td className={'num' + (Number(f.pendiente) ? ' pend' : '')}>{Number(f.pendiente) ? dinero(f.pendiente) : '–'}</td>
                     <td className={'num' + (Number(f.diferencia) < 0 ? ' neg' : '')}>{dinero(f.diferencia)}</td>
-                    <td className="col-avance"><span className={'avance' + (Number(f.diferencia) < 0 ? ' excedido' : '')}><span style={{ width: `${pct(Number(f.ejecutado), Number(f.monto))}%` }} /></span></td>
+                    <td className="col-avance"><Barra monto={Number(f.monto)} ejecutado={Number(f.ejecutado)} pendiente={Number(f.pendiente || 0)} /></td>
                   </tr>
                 ))}
               </tbody>
             ))}
-            <tfoot><tr>{seleccionando && <td className="col-check" />}<td>Total {anio}</td><td className="num">{dinero(tot.monto)}</td><td className="num">{dinero(tot.ejecutado)}</td>
+            <tfoot><tr>{seleccionando && <td className="col-check" />}<td>Total {anio}</td><td className="num">{dinero(tot.monto)}</td><td className="num">{dinero(tot.ejecutado)}</td><td className={'num' + (tot.pendiente ? ' pend' : '')}>{tot.pendiente ? dinero(tot.pendiente) : '–'}</td>
               <td className="num">{dinero(tot.monto - tot.ejecutado)}</td><td /></tr></tfoot>
           </table>
         </div>
