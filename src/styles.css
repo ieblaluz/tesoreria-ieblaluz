@@ -830,3 +830,8 @@ th.ordenable:hover { color: var(--primario); }
   .leyenda { width: 100%; max-height: none; }
   .conteos { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---------- Presupuesto: gastos pendientes de pago ---------- */
+.tabla .num.pend { color: #B7791F; }
+.avance .avance-pendiente { background: repeating-linear-gradient(135deg,
+  #B7791F 0 4px, rgba(183, 121, 31, .35) 4px 8px); opacity: .9; }
