@@ -848,3 +848,7 @@ th.ordenable:hover { color: var(--primario); }
 /* ---------- Presupuesto: selector de plan ---------- */
 .selector-plan { max-width: 280px; }
 .btn-texto.peligro { color: var(--peligro, #B42318); }
+
+/* ---------- Presupuesto: separador de plan en la vista conjunta ---------- */
+.tabla .fila-plan td { background: var(--primario); color: #fff; font-weight: 700;
+  font-size: .82rem; letter-spacing: .04em; text-transform: uppercase; padding: .35rem .6rem; }
