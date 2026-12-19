@@ -9,7 +9,10 @@ import { AnalisisGastos } from '../components/Analisis'
 import useConfirmar from '../components/Confirmar'
 
 const vacio = () => ({ fecha: hoy(), fecha_pago: hoy(), pendiente: false, cuenta_id: '', subcuenta_id: '', proveedor_id: '', factura: '', concepto: '',
-  modalidad: 'Banco', monto: '', autorizador_id: '', comentario: '' })
+  modalidad: 'Banco', monto: '', autorizador_id: '', comentario: '', plan_id: '' })
+
+// Nombre del plan al que se imputa un gasto
+const etiquetaPlan = (p) => (p.tipo === 'ordinario' ? `Ordinario ${p.anio}` : p.nombre)
 
 export default function Gastos({ config, puede }) {
   const [alta, setAlta] = useState(null)
@@ -22,7 +25,8 @@ export default function Gastos({ config, puede }) {
   const [subcuentas, setSubcuentas] = useState([])
   const [proveedores, setProveedores] = useState([])
   const [autorizadores, setAutorizadores] = useState([])
-  const [f, setF] = useState({ desde: primerDiaMes(), hasta: hoy(), cuenta: '', modalidad: '', estado: '', criterio: 'pago', texto: '' })
+  const [planes, setPlanes] = useState([])
+  const [f, setF] = useState({ desde: primerDiaMes(), hasta: hoy(), cuenta: '', modalidad: '', estado: '', criterio: 'pago', texto: '', plan: '' })
   const [filas, setFilas] = useState(null)
   const [editando, setEditando] = useState(null)
   const [original, setOriginal] = useState(null)
@@ -34,6 +38,8 @@ export default function Gastos({ config, puede }) {
     supabase.from('subcuentas').select('id,nro,nombre,cuenta_id,activo').order('nro').then(({ data }) => setSubcuentas(data || []))
     supabase.from('proveedores').select('id,nombre,cif_nie,activo').order('nombre').then(({ data }) => setProveedores(data || []))
     supabase.from('autorizadores').select('id,nombre,activo').order('nombre').then(({ data }) => setAutorizadores(data || []))
+    supabase.from('presupuesto_planes').select('id,nombre,tipo,anio,cerrado').order('tipo').order('anio', { ascending: false }).order('nombre')
+      .then(({ data }) => setPlanes(data || []))
   }, [])
 
   const cargar = useCallback(async () => {
@@ -46,6 +52,8 @@ export default function Gastos({ config, puede }) {
         if (f.desde) q = q.gte(campo, f.desde)
         if (f.hasta) q = q.lte(campo, f.hasta)
         if (f.cuenta) q = q.eq('cuenta_id', f.cuenta)
+        if (f.plan === 'sin') q = q.is('plan_id', null)
+        else if (f.plan) q = q.eq('plan_id', f.plan)
         if (f.modalidad) q = q.eq('modalidad', f.modalidad)
         if (f.estado === 'pendiente') q = q.is('fecha_pago', null)
         if (f.estado === 'pagado') q = q.not('fecha_pago', 'is', null)
@@ -53,18 +61,19 @@ export default function Gastos({ config, puede }) {
       })
       setFilas(datos)
     } catch (e) { setMsg({ t: 'error', m: mensajeError(e) }) }
-  }, [f.desde, f.hasta, f.cuenta, f.modalidad, f.estado, f.criterio])
+  }, [f.desde, f.hasta, f.cuenta, f.modalidad, f.estado, f.criterio, f.plan])
   useEffect(() => { cargar() }, [cargar])
 
-  // Presupuesto de la subcuenta elegida en el año del gasto
+  // Presupuesto de la subcuenta elegida dentro del plan al que se imputa el gasto
   const anioGasto = editando?.fecha?.slice(0, 4)
+  const planGasto = planes.find((p) => p.id === editando?.plan_id)
   useEffect(() => {
     setPres(null)
-    if (!editando?.subcuenta_id || !anioGasto) return
-    supabase.from('v_presupuesto').select('monto,ejecutado,diferencia')
-      .eq('subcuenta_id', editando.subcuenta_id).eq('anio', Number(anioGasto)).maybeSingle()
+    if (!editando?.subcuenta_id || !editando?.plan_id) return
+    supabase.from('v_presupuesto').select('monto,ejecutado,pendiente,diferencia')
+      .eq('subcuenta_id', editando.subcuenta_id).eq('plan_id', editando.plan_id).maybeSingle()
       .then(({ data }) => setPres(data || { sin: true }))
-  }, [editando?.subcuenta_id, anioGasto])
+  }, [editando?.subcuenta_id, editando?.plan_id])
 
   const visibles = useMemo(() => {
     const t = f.texto.trim().toLowerCase()
@@ -77,17 +86,20 @@ export default function Gastos({ config, puede }) {
 
   let disponible = null
   if (pres && !pres.sin && editando) {
-    const mismoOriginal = original && original.subcuenta_id === editando.subcuenta_id && original.fecha.slice(0, 4) === anioGasto
+    const mismoOriginal = original && original.subcuenta_id === editando.subcuenta_id && original.plan_id === editando.plan_id
     disponible = Number(pres.diferencia) + (mismoOriginal ? Number(original.monto) : 0) - (aNumero(editando.monto) || 0)
   }
 
+  // Plan ordinario que corresponde a un año, para proponerlo por defecto
+  const ordinarioDe = (anio) => planes.find((p) => p.tipo === 'ordinario' && String(p.anio) === String(anio))
+
   function abrir(x) {
-    if (!x) { setOriginal(null); return setEditando(vacio()) }
+    if (!x) { setOriginal(null); return setEditando({ ...vacio(), plan_id: ordinarioDe(hoy().slice(0, 4))?.id || '' }) }
     setOriginal(x)
     setEditando({
       id: x.id, fecha: x.fecha, fecha_pago: x.fecha_pago || '', fecha_vencimiento: x.fecha_vencimiento || '', pendiente: !x.fecha_pago, cuenta_id: x.cuenta_id, subcuenta_id: x.subcuenta_id, proveedor_id: x.proveedor_id || '',
       factura: x.factura || '', concepto: x.concepto || '', modalidad: x.modalidad, monto: fmtMonto(x.monto),
-      autorizador_id: x.autorizador_id || '', comentario: x.comentario || '',
+      autorizador_id: x.autorizador_id || '', comentario: x.comentario || '', plan_id: x.plan_id || '',
     })
   }
 
@@ -103,6 +115,7 @@ export default function Gastos({ config, puede }) {
       fecha_vencimiento: editando.pendiente ? (editando.fecha_vencimiento || null) : null, subcuenta_id: editando.subcuenta_id, proveedor_id: editando.proveedor_id || null,
       factura: editando.factura.trim() || null, concepto: editando.concepto.trim(), modalidad: editando.modalidad,
       monto: Math.round(m * 100) / 100, autorizador_id: editando.autorizador_id, comentario: editando.comentario.trim() || null,
+      plan_id: editando.plan_id || null,
     }
     const sub = subcuentas.find((x) => x.id === datos.subcuenta_id)
     if (!await confirmar({ titulo: editando.id ? '¿Guardar los cambios?' : '¿Registrar este gasto?', textoSi: editando.id ? 'Sí, guardar' : 'Sí, registrar',
@@ -155,6 +168,13 @@ export default function Gastos({ config, puede }) {
           <select value={f.cuenta} onChange={set('cuenta')}>
             <option value="">Todas</option>
             {cuentas.map((c) => <option key={c.id} value={c.id}>{c.nro} · {c.ministerio}</option>)}
+          </select>
+        </Campo>
+        <Campo etiqueta="Presupuesto">
+          <select value={f.plan} onChange={set('plan')}>
+            <option value="">Todos</option>
+            {planes.map((p) => <option key={p.id} value={p.id}>{etiquetaPlan(p)}</option>)}
+            <option value="sin">Sin presupuesto</option>
           </select>
         </Campo>
         <Campo etiqueta="Estado">
@@ -215,6 +235,20 @@ export default function Gastos({ config, puede }) {
                 <input type="date" value={editando.fecha_vencimiento || ''} onChange={setE('fecha_vencimiento')} />
               </Campo>
             )}
+            <Campo etiqueta="Presupuesto al que se imputa" ancho="completo"
+              ayuda="Déjalo en «Sin presupuesto» para gastos que no consumen ninguna partida, como las ofrendas finalistas.">
+              <select value={editando.plan_id} onChange={setE('plan_id')}>
+                <option value="">Sin presupuesto</option>
+                <optgroup label="Ordinario">
+                  {planes.filter((p) => p.tipo === 'ordinario').map((p) =>
+                    <option key={p.id} value={p.id}>Ordinario {p.anio}</option>)}
+                </optgroup>
+                <optgroup label="Extraordinarios">
+                  {planes.filter((p) => p.tipo === 'extraordinario' && (!p.cerrado || p.id === editando.plan_id)).map((p) =>
+                    <option key={p.id} value={p.id}>{p.nombre}{p.cerrado ? ' (cerrado)' : ''}</option>)}
+                </optgroup>
+              </select>
+            </Campo>
             <Campo etiqueta="Cuenta (ministerio)">
               <Combobox required valor={editando.cuenta_id} onCambio={setV('cuenta_id')} onNuevo={nuevoEn('cuentas')} etiquetaNuevo="Nueva cuenta"
                 opciones={activos(cuentas, editando.cuenta_id).map((c) => ({ id: c.id, etiqueta: `${c.nro} · ${c.ministerio}` }))} />
@@ -229,8 +263,8 @@ export default function Gastos({ config, puede }) {
             {pres && (
               <div className={'presupuesto-info campo-completo' + (disponible !== null && disponible < 0 ? ' excedido' : '')}>
                 {pres.sin
-                  ? `Esta subcuenta no tiene presupuesto en ${anioGasto}.`
-                  : <>Presupuesto {anioGasto}: {dinero(pres.monto)} · disponible tras este gasto: <b>{dinero(disponible)}</b></>}
+                  ? `Esta subcuenta no tiene partida en «${planGasto ? etiquetaPlan(planGasto) : 'el plan elegido'}».`
+                  : <>{planGasto ? etiquetaPlan(planGasto) : 'Presupuesto'}: {dinero(pres.monto)} · disponible tras este gasto: <b>{dinero(disponible)}</b></>}
               </div>
             )}
             <Campo etiqueta="Concepto" ancho="completo"><input required value={editando.concepto} onChange={setE('concepto')} /></Campo>

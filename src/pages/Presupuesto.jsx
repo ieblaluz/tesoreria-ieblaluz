@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { supabase, dinero, aNumero, mensajeError } from '../supabase'
+import { supabase, dinero, aNumero, fmtFecha, mensajeError } from '../supabase'
 import { Aviso, Campo, Modal, Cargando, InputMonto, fmtMonto } from '../components/ui'
 import useConfirmar from '../components/Confirmar'
 import AnalisisPresupuesto from '../components/AnalisisPresupuesto'
@@ -32,8 +32,9 @@ function Barra({ monto, ejecutado, pendiente }) {
 
 export default function Presupuesto() {
   const anioActual = new Date().getFullYear()
-  const [anio, setAnio] = useState(anioActual)
-  const [anios, setAnios] = useState([anioActual])
+  const [planes, setPlanes] = useState([])
+  const [planId, setPlanId] = useState('')
+  const [gestionPlanes, setGestionPlanes] = useState(null)
   const [filas, setFilas] = useState(null)
   const [subcuentas, setSubcuentas] = useState([])
   const [editando, setEditando] = useState(null)
@@ -44,27 +45,37 @@ export default function Presupuesto() {
   const [sel, setSel] = useState(null) // null = sin seleccionar · Set de ids cuando está activo
   const [msg, setMsg] = useState(null)
   const [confirmar, dialogo] = useConfirmar()
+  const plan = planes.find((p) => p.id === planId) || null
+  const nombrePlan = plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : ''
+  const anio = plan?.anio || Number(String(plan?.fecha_aprobacion || '').slice(0, 4)) || anioActual
 
-  const cargarAnios = useCallback(async () => {
-    const { data } = await supabase.from('presupuestos').select('anio')
-    const s = new Set([anioActual, anioActual + 1, ...(data || []).map((x) => x.anio)])
-    setAnios([...s].sort((a, b) => b - a))
+  // Planes: el ordinario de cada año y los extraordinarios (obras aprobadas aparte)
+  const cargarPlanes = useCallback(async () => {
+    const { data } = await supabase.from('presupuesto_planes').select('*')
+      .order('tipo').order('anio', { ascending: false }).order('nombre')
+    const lista = data || []
+    setPlanes(lista)
+    setPlanId((actual) => (lista.some((p) => p.id === actual) ? actual
+      : (lista.find((p) => p.tipo === 'ordinario' && p.anio === anioActual) || lista[0])?.id || ''))
+    return lista
   }, [anioActual])
 
   const cargar = useCallback(async () => {
-    const { data, error } = await supabase.from('v_presupuesto').select('*').eq('anio', anio)
+    if (!planId) return setFilas([])
+    const { data, error } = await supabase.from('v_presupuesto').select('*').eq('plan_id', planId)
       .order('nro_cuenta').order('nro_subcuenta')
     if (error) return setMsg({ t: 'error', m: mensajeError(error) })
     setFilas(data || [])
-    const { data: sinPres } = await supabase.from('v_gastos_sin_presupuesto').select('*').eq('anio', anio)
+    // Gastos que no consumen ningún presupuesto (sin plan asignado)
+    const { data: sinPres } = await supabase.from('v_gastos_sin_presupuesto').select('*')
     setFuera(sinPres || [])
-  }, [anio])
+  }, [planId])
 
   useEffect(() => {
-    cargarAnios()
+    cargarPlanes()
     supabase.from('subcuentas').select('id,nro,nombre,activo,cuentas(nro,ministerio)').order('nro')
       .then(({ data }) => setSubcuentas(data || []))
-  }, [cargarAnios])
+  }, [cargarPlanes])
   useEffect(() => { cargar() }, [cargar])
 
   const grupos = useMemo(() => {
@@ -86,18 +97,18 @@ export default function Presupuesto() {
     if (!(m >= 0)) return setMsg({ t: 'error', m: 'Escribe un monto válido.' })
     const sub = subcuentas.find((x) => x.id === editando.subcuenta_id)
     const r = await confirmar({ titulo: '¿Guardar la partida?', textoSi: 'Sí, guardar', pin: true,
-      mensaje: <>Presupuesto {anio} de <b>{sub?.nro} · {sub?.nombre}</b>: <b>{dinero(m)}</b>.</> })
+      mensaje: <>{nombrePlan}, <b>{sub?.nro} · {sub?.nombre}</b>: <b>{dinero(m)}</b>.</> })
     if (!r) return
     const { error } = await supabase.rpc('presupuesto_guardar', {
-      p_pin: r.pin, p_id: editando.id || null, p_anio: anio, p_subcuenta: editando.subcuenta_id,
+      p_pin: r.pin, p_id: editando.id || null, p_plan: planId, p_subcuenta: editando.subcuenta_id,
       p_monto: Math.round(m * 100) / 100, p_comentario: editando.comentario?.trim() || null })
     if (error) return setMsg({ t: 'error', m: error.code === '23505' ? 'Esa subcuenta ya tiene presupuesto en este año.' : mensajeError(error) })
-    setEditando(null); cargar(); cargarAnios()
+    setEditando(null); cargar(); cargarPlanes()
   }
 
   async function borrar() {
     const r = await confirmar({ titulo: '¿Quitar la partida?', textoSi: 'Sí, quitar', peligro: true, pin: true,
-      mensaje: <>Se quitará del presupuesto {anio} la partida de <b>{dinero(aNumero(editando.monto))}</b>. Los gastos registrados no se borran.</> })
+      mensaje: <>Se quitará de «{nombrePlan}» la partida de <b>{dinero(aNumero(editando.monto))}</b>. Los gastos registrados no se borran.</> })
     if (!r) return
     const { error } = await supabase.rpc('presupuesto_borrar', { p_pin: r.pin, p_id: editando.id })
     if (error) return setMsg({ t: 'error', m: mensajeError(error) })
@@ -108,7 +119,7 @@ export default function Presupuesto() {
   function abrirCopia(modo) {
     setMsg(null)
     setCopia({
-      modo, destino: modo === 'copiar' ? anio + 1 : anio, porcentaje: '', redondeo: 'centimo',
+      modo, destino: modo === 'copiar' ? '' : planId, porcentaje: '', redondeo: 'centimo',
       lineas: (filas || []).map((f) => ({
         subcuenta_id: f.subcuenta_id, etiqueta: `${f.nro_subcuenta} · ${f.subcuenta}`,
         ministerio: `${f.nro_cuenta} · ${f.ministerio}`, base: Number(f.monto),
@@ -139,17 +150,36 @@ export default function Presupuesto() {
     const r = await confirmar({
       titulo: `¿Crear ${fuera.length} ${fuera.length === 1 ? 'partida' : 'partidas'} con 0 €?`,
       textoSi: 'Sí, crearlas', pin: true,
-      mensaje: <>Se añadirán al presupuesto {anio} con importe <b>0,00 €</b>, para que sus gastos queden a la vista.
+      mensaje: <>Se añadirán a «{nombrePlan}» con importe <b>0,00 €</b>, y sus gastos se imputarán a ese plan.
         Luego puedes ponerles el importe que corresponda.</>,
     })
     if (!r) return
     const { data, error } = await supabase.rpc('presupuesto_aplicar', {
-      p_pin: r.pin, p_anio: anio, p_solo_nuevas: true,
+      p_pin: r.pin, p_plan: planId, p_solo_nuevas: true,
       p_lineas: fuera.map((x) => ({ subcuenta_id: x.subcuenta_id, monto: 0 })),
     })
     if (error) return setMsg({ t: 'error', m: mensajeError(error) })
-    setVerFuera(false); setMsg({ t: 'ok', m: `Se crearon ${data} partidas con importe 0.` })
-    cargar(); cargarAnios()
+    const { data: nGastos, error: e2 } = await supabase.rpc('gastos_asignar_plan', {
+      p_pin: r.pin, p_plan: planId, p_subcuentas: fuera.map((x) => x.subcuenta_id) })
+    if (e2) return setMsg({ t: 'error', m: mensajeError(e2) })
+    setVerFuera(false)
+    setMsg({ t: 'ok', m: `Se crearon ${data} partidas y se imputaron ${nGastos} gastos a «${nombrePlan}».` })
+    cargar(); cargarPlanes()
+  }
+
+  // Imputa al plan activo todos los gastos de una subcuenta que estaban sin presupuesto
+  async function imputarSubcuenta(x) {
+    const r = await confirmar({
+      titulo: `¿Imputar a «${nombrePlan}»?`, textoSi: 'Sí, imputar', pin: true,
+      mensaje: <>Los <b>{x.n_gastos}</b> gastos de <b>{x.nro_subcuenta} · {x.subcuenta}</b> ({dinero(x.total)}) pasarán
+        a consumir el presupuesto de este plan. Si la subcuenta no tiene partida aquí, añádela después.</>,
+    })
+    if (!r) return
+    const { data, error } = await supabase.rpc('gastos_asignar_plan', {
+      p_pin: r.pin, p_plan: planId, p_subcuentas: [x.subcuenta_id] })
+    if (error) return setMsg({ t: 'error', m: mensajeError(error) })
+    setMsg({ t: 'ok', m: `${data} gastos imputados a «${nombrePlan}».` })
+    cargar()
   }
 
   async function borrarLote() {
@@ -157,24 +187,31 @@ export default function Presupuesto() {
     const r = await confirmar({
       titulo: `¿Quitar ${seleccionadas.length} ${seleccionadas.length === 1 ? 'partida' : 'partidas'}?`,
       textoSi: 'Sí, quitar', peligro: true, pin: true,
-      mensaje: <>Se quitarán del presupuesto {anio} por un total de <b>{dinero(totalSel)}</b>.
+      mensaje: <>Se quitarán de «{nombrePlan}» por un total de <b>{dinero(totalSel)}</b>.
         {conGasto > 0 && <> {conGasto} {conGasto === 1 ? 'tiene' : 'tienen'} gastos registrados; esos gastos <b>no se borran</b>.</>}</>,
     })
     if (!r) return
     const { data, error } = await supabase.rpc('presupuesto_borrar_lote', {
       p_pin: r.pin, p_ids: seleccionadas.map((f) => f.id) })
     if (error) return setMsg({ t: 'error', m: mensajeError(error) })
-    setSel(null); setMsg({ t: 'ok', m: `Se quitaron ${data} partidas del presupuesto ${anio}.` })
-    cargar(); cargarAnios()
+    setSel(null); setMsg({ t: 'ok', m: `Se quitaron ${data} partidas de ${nombrePlan}.` })
+    cargar(); cargarPlanes()
   }
 
   return (
     <section className="pagina con-tabla">
       <div className="titulo-accion">
         <h1>Presupuesto</h1>
-        <select className="selector-anio" value={anio} onChange={(e) => setAnio(Number(e.target.value))} aria-label="Año">
-          {anios.map((a) => <option key={a} value={a}>{a}</option>)}
+        <select className="selector-plan" value={planId} onChange={(e) => { setPlanId(e.target.value); setSel(null) }} aria-label="Plan de presupuesto">
+          <optgroup label="Ordinario">
+            {planes.filter((p) => p.tipo === 'ordinario').map((p) => <option key={p.id} value={p.id}>Ordinario {p.anio}</option>)}
+          </optgroup>
+          <optgroup label="Extraordinarios">
+            {planes.filter((p) => p.tipo === 'extraordinario').map((p) =>
+              <option key={p.id} value={p.id}>{p.nombre}{p.cerrado ? ' (cerrado)' : ''}</option>)}
+          </optgroup>
         </select>
+        <button className="btn btn-suave" onClick={() => setGestionPlanes({})}>Planes…</button>
         <span className="espacio" />
         <div className="pestanas pestanas-compactas" role="tablist">
           {[['partidas', 'Partidas'], ['analisis', 'Análisis']].map(([id, t]) => (
@@ -211,8 +248,8 @@ export default function Presupuesto() {
           <div className="aviso-fuera-cab">
             <span className="confirmacion-icono" aria-hidden="true">!</span>
             <p>
-              Hay <b>{fuera.length}</b> {fuera.length === 1 ? 'subcuenta' : 'subcuentas'} con gastos en {anio} que no tienen partida
-              en el presupuesto, por un total de <b>{dinero(suma(fuera.map((x) => x.total)))}</b>. Esos gastos no se controlan aquí.
+              Hay <b>{fuera.length}</b> {fuera.length === 1 ? 'subcuenta' : 'subcuentas'} con gastos que no se imputan a ningún
+              presupuesto, por un total de <b>{dinero(suma(fuera.map((x) => x.total)))}</b>. Esos gastos no se controlan aquí.
             </p>
             <span className="espacio" />
             <button className="btn-texto" onClick={() => setVerFuera(!verFuera)}>{verFuera ? 'Ocultar' : 'Ver cuáles'}</button>
@@ -233,6 +270,7 @@ export default function Presupuesto() {
                         <button className="btn-texto" onClick={() => setEditando({ subcuenta_id: x.subcuenta_id, monto: '', comentario: '' })}>
                           Añadir partida
                         </button>
+                        <button className="btn-texto" onClick={() => imputarSubcuenta(x)}>Imputar a este plan</button>
                       </td>
                     </tr>
                   ))}
@@ -244,11 +282,11 @@ export default function Presupuesto() {
       )}
 
       {vista === 'analisis' ? (
-        !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} />
+        !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} plan={plan} />
       ) : (<>
 
       {!filas ? <Cargando /> : filas.length === 0 ? (
-        <p className="vacio">No hay presupuesto para {anio}. Añade partidas o copia el de otro año.</p>
+        <p className="vacio">«{nombrePlan}» no tiene partidas todavía. Añádelas o copia las de otro plan.</p>
       ) : (
         <div className="tabla-envoltura">
           <table className="tabla presupuesto">
@@ -298,7 +336,7 @@ export default function Presupuesto() {
                 ))}
               </tbody>
             ))}
-            <tfoot><tr>{seleccionando && <td className="col-check" />}<td>Total {anio}</td><td className="num">{dinero(tot.monto)}</td><td className="num">{dinero(tot.ejecutado)}</td><td className={'num' + (tot.pendiente ? ' pend' : '')}>{tot.pendiente ? dinero(tot.pendiente) : '–'}</td>
+            <tfoot><tr>{seleccionando && <td className="col-check" />}<td>Total</td><td className="num">{dinero(tot.monto)}</td><td className="num">{dinero(tot.ejecutado)}</td><td className={'num' + (tot.pendiente ? ' pend' : '')}>{tot.pendiente ? dinero(tot.pendiente) : '–'}</td>
               <td className="num">{dinero(tot.monto - tot.ejecutado)}</td><td /></tr></tfoot>
           </table>
         </div>
@@ -307,7 +345,7 @@ export default function Presupuesto() {
       </>)}
 
       {editando && (
-        <Modal titulo={editando.id ? `Editar partida ${anio}` : `Nueva partida ${anio}`} onCerrar={() => setEditando(null)}>
+        <Modal titulo={(editando.id ? 'Editar partida · ' : 'Nueva partida · ') + nombrePlan} onCerrar={() => setEditando(null)}>
           <form className="formulario" onSubmit={guardar}>
             <Campo etiqueta="Subcuenta" ancho="completo">
               <select required value={editando.subcuenta_id} disabled={!!editando.id}
@@ -331,21 +369,129 @@ export default function Presupuesto() {
       )}
 
       {copia && (
-        <VentanaCopia copia={copia} setCopia={setCopia} anio={anio} anios={anios} confirmar={confirmar}
+        <VentanaCopia copia={copia} setCopia={setCopia} planId={planId} planes={planes} nombrePlan={nombrePlan} confirmar={confirmar}
           onHecho={async (destino, texto) => {
             setCopia(null); setMsg({ t: 'ok', m: texto })
-            await cargarAnios()
-            if (destino !== anio) setAnio(destino); else cargar()
+            await cargarPlanes()
+            if (destino !== planId) setPlanId(destino); else cargar()
           }}
           onError={(m) => setMsg({ t: 'error', m })} />
+      )}
+      {gestionPlanes && (
+        <GestionPlanes planes={planes} confirmar={confirmar} onCerrar={() => setGestionPlanes(null)}
+          onCambio={async (nuevoId) => { const l = await cargarPlanes(); if (nuevoId && l.some((p) => p.id === nuevoId)) setPlanId(nuevoId) }}
+          onError={(m) => setMsg({ t: 'error', m })} onOk={(m) => setMsg({ t: 'ok', m })} />
       )}
       {dialogo}
     </section>
   )
 }
 
+// ---------- Crear y editar planes de presupuesto ----------
+const planVacio = () => ({ nombre: '', tipo: 'extraordinario', anio: new Date().getFullYear(), fecha_aprobacion: '', comentario: '', cerrado: false })
+
+function GestionPlanes({ planes, confirmar, onCerrar, onCambio, onError, onOk }) {
+  const [edit, setEdit] = useState(null)
+
+  async function guardar(e) {
+    e.preventDefault()
+    const nombre = edit.nombre.trim()
+    if (edit.tipo === 'extraordinario' && !nombre) return onError('Ponle nombre al presupuesto extraordinario.')
+    const datos = {
+      nombre: edit.tipo === 'ordinario' ? `Ordinario ${edit.anio}` : nombre,
+      tipo: edit.tipo,
+      anio: edit.tipo === 'ordinario' ? Number(edit.anio) : null,
+      fecha_aprobacion: edit.fecha_aprobacion || null,
+      comentario: edit.comentario?.trim() || null,
+      cerrado: !!edit.cerrado,
+    }
+    const { data, error } = edit.id
+      ? await supabase.from('presupuesto_planes').update(datos).eq('id', edit.id).select().single()
+      : await supabase.from('presupuesto_planes').insert(datos).select().single()
+    if (error) return onError(error.code === '23505' ? 'Ya existe un plan con ese nombre o un ordinario de ese año.' : mensajeError(error))
+    setEdit(null); onOk('Plan guardado.'); onCambio(data?.id)
+  }
+
+  async function borrar(p) {
+    const ok = await confirmar({ titulo: `¿Borrar «${p.nombre}»?`, textoSi: 'Sí, borrar', peligro: true,
+      mensaje: <>Se borrarán sus partidas. Los gastos imputados a este plan <b>no se borran</b>: quedarán sin presupuesto asignado.</> })
+    if (!ok) return
+    const { error } = await supabase.from('presupuesto_planes').delete().eq('id', p.id)
+    if (error) return onError(mensajeError(error))
+    onOk('Plan borrado.'); onCambio()
+  }
+
+  return (
+    <Modal titulo="Planes de presupuesto" onCerrar={onCerrar} ancho="760px">
+      {!edit ? (
+        <>
+          <p className="tenue modal-ayuda">
+            El <b>ordinario</b> es el presupuesto aprobado para un año. Los <b>extraordinarios</b> son aprobaciones
+            aparte, como una obra, y no se ciñen a un año: duran hasta que los cierras.
+          </p>
+          <div className="tabla-envoltura">
+            <table className="tabla">
+              <thead><tr><th>Plan</th><th>Tipo</th><th>Aprobado</th><th>Estado</th><th /></tr></thead>
+              <tbody>
+                {planes.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.nombre}{p.comentario && <small className="sub">{p.comentario}</small>}</td>
+                    <td className="tenue">{p.tipo === 'ordinario' ? `Ordinario ${p.anio}` : 'Extraordinario'}</td>
+                    <td>{p.fecha_aprobacion ? fmtFecha(p.fecha_aprobacion) : '—'}</td>
+                    <td>{p.cerrado ? <span className="etiqueta-pendiente">Cerrado</span> : 'Abierto'}</td>
+                    <td className="acciones">
+                      <button className="btn-texto" onClick={() => setEdit({ ...p, fecha_aprobacion: p.fecha_aprobacion || '', comentario: p.comentario || '' })}>Editar</button>
+                      {p.tipo !== 'ordinario' && <button className="btn-texto peligro" onClick={() => borrar(p)}>Borrar</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="botonera">
+            <span className="espacio" />
+            <button className="btn btn-suave" onClick={onCerrar}>Cerrar</button>
+            <button className="btn btn-primario" onClick={() => setEdit(planVacio())}>Nuevo plan</button>
+          </div>
+        </>
+      ) : (
+        <form className="formulario" onSubmit={guardar}>
+          <Campo etiqueta="Tipo">
+            <select value={edit.tipo} disabled={!!edit.id} onChange={(e) => setEdit({ ...edit, tipo: e.target.value })}>
+              <option value="extraordinario">Extraordinario (una obra, una aprobación aparte)</option>
+              <option value="ordinario">Ordinario (presupuesto anual)</option>
+            </select>
+          </Campo>
+          {edit.tipo === 'ordinario' ? (
+            <Campo etiqueta="Año"><input type="number" min="2000" max="2100" required value={edit.anio}
+              onChange={(e) => setEdit({ ...edit, anio: e.target.value })} /></Campo>
+          ) : (
+            <Campo etiqueta="Nombre" ancho="completo"><input required value={edit.nombre} placeholder="Ej. Obra de la Fachada"
+              onChange={(e) => setEdit({ ...edit, nombre: e.target.value })} /></Campo>
+          )}
+          <Campo etiqueta="Fecha de aprobación"><input type="date" value={edit.fecha_aprobacion}
+            onChange={(e) => setEdit({ ...edit, fecha_aprobacion: e.target.value })} /></Campo>
+          <Campo etiqueta="Comentario" ancho="completo"><input value={edit.comentario}
+            onChange={(e) => setEdit({ ...edit, comentario: e.target.value })} /></Campo>
+          {edit.tipo === 'extraordinario' && (
+            <label className="check campo-check">
+              <input type="checkbox" checked={edit.cerrado} onChange={(e) => setEdit({ ...edit, cerrado: e.target.checked })} />
+              Obra terminada (cerrar el plan)
+            </label>
+          )}
+          <div className="botonera">
+            <span className="espacio" />
+            <button type="button" className="btn btn-suave" onClick={() => setEdit(null)}>Cancelar</button>
+            <button className="btn btn-primario">Guardar plan</button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  )
+}
+
 // ---------- Copiar a otro año / ajustar un porcentaje ----------
-function VentanaCopia({ copia, setCopia, anio, anios, confirmar, onHecho, onError }) {
+function VentanaCopia({ copia, setCopia, planId, planes, nombrePlan, confirmar, onHecho, onError }) {
   const [error, setError] = useState('')
   const [guardando, setGuardando] = useState(false)
   const esCopia = copia.modo === 'copiar'
@@ -353,18 +499,17 @@ function VentanaCopia({ copia, setCopia, anio, anios, confirmar, onHecho, onErro
 
   // Años a los que se puede copiar: los diez siguientes, los años que ya tienen
   // presupuesto y también los anteriores, por si hay que rellenar un año pasado
-  const aniosDestino = useMemo(() => {
-    const s = new Set(anios)
-    for (let a = anio - 3; a <= anio + 10; a++) s.add(a)
-    return [...s].filter((a) => a !== anio).sort((x, y) => x - y)
-  }, [anios, anio])
+  // Planes a los que se puede copiar: cualquiera menos el que se está viendo
+  const destinos = useMemo(() => planes.filter((p) => p.id !== planId && !p.cerrado), [planes, planId])
+  const nombreDe = (id) => { const p = planes.find((x) => x.id === id); return p ? (p.tipo === 'ordinario' ? `Ordinario ${p.anio}` : p.nombre) : '' }
 
   // Al copiar, se mira qué subcuentas ya tienen partida en el año destino: esas no se tocan
   useEffect(() => {
     if (!esCopia) return
     let vigente = true
     cambiar({ cargando: true })
-    supabase.from('presupuestos').select('subcuenta_id').eq('anio', copia.destino).then(({ data }) => {
+    if (!copia.destino) { cambiar({ existentes: new Set(), cargando: false }); return }
+    supabase.from('presupuestos').select('subcuenta_id').eq('plan_id', copia.destino).then(({ data }) => {
       if (!vigente) return
       cambiar({ existentes: new Set((data || []).map((x) => x.subcuenta_id)), cargando: false })
     })
@@ -396,39 +541,46 @@ function VentanaCopia({ copia, setCopia, anio, anios, confirmar, onHecho, onErro
   const yaExisten = copia.lineas.filter((l) => !aplicable(l)).length
 
   async function guardarTodo() {
+    if (esCopia && !copia.destino) return setError('Elige el plan destino.')
     if (!activas.length) return setError('No hay ninguna partida marcada.')
     const malas = activas.filter((l) => !(aNumero(l.monto) >= 0))
     if (malas.length) return setError(`Revisa el importe de «${malas[0].etiqueta}».`)
     setError('')
     const r = await confirmar({
-      titulo: esCopia ? `¿Copiar a ${copia.destino}?` : `¿Ajustar el presupuesto ${copia.destino}?`,
+      titulo: esCopia ? `¿Copiar a «${nombreDe(copia.destino)}»?` : `¿Ajustar «${nombrePlan}»?`,
       textoSi: esCopia ? 'Sí, copiar' : 'Sí, ajustar', pin: true,
       mensaje: esCopia
-        ? <>Se crearán <b>{activas.length}</b> partidas en <b>{copia.destino}</b> por un total de <b>{dinero(totalNuevo)}</b>.{yaExisten > 0 && <> Las {yaExisten} que ya existen en {copia.destino} no se tocan.</>}</>
-        : <>Se actualizarán <b>{activas.length}</b> partidas de <b>{copia.destino}</b>. El total pasa de <b>{dinero(totalBase)}</b> a <b>{dinero(totalNuevo)}</b>.</>,
+        ? <>Se crearán <b>{activas.length}</b> partidas en <b>{nombreDe(copia.destino)}</b> por un total de <b>{dinero(totalNuevo)}</b>.{yaExisten > 0 && <> Las {yaExisten} que ya existen allí no se tocan.</>}</>
+        : <>Se actualizarán <b>{activas.length}</b> partidas de <b>{nombrePlan}</b>. El total pasa de <b>{dinero(totalBase)}</b> a <b>{dinero(totalNuevo)}</b>.</>,
     })
     if (!r) return
     setGuardando(true)
     const { data, error: e } = await supabase.rpc('presupuesto_aplicar', {
-      p_pin: r.pin, p_anio: copia.destino, p_solo_nuevas: esCopia,
+      p_pin: r.pin, p_plan: copia.destino, p_solo_nuevas: esCopia,
       p_lineas: activas.map((l) => ({ subcuenta_id: l.subcuenta_id, monto: Math.round(aNumero(l.monto) * 100) / 100 })),
     })
     setGuardando(false)
     if (e) return onError(mensajeError(e))
     onHecho(copia.destino, esCopia
-      ? `Se copiaron ${data} partidas a ${copia.destino}.`
-      : `Se actualizaron ${data} partidas de ${copia.destino}.`)
+      ? `Se copiaron ${data} partidas a ${nombreDe(copia.destino)}.`
+      : `Se actualizaron ${data} partidas de ${nombrePlan}.`)
   }
 
   return (
-    <Modal titulo={esCopia ? `Copiar el presupuesto de ${anio}` : `Ajustar el presupuesto ${anio}`}
+    <Modal titulo={esCopia ? `Copiar «${nombrePlan}» a otro plan` : `Ajustar «${nombrePlan}»`}
       onCerrar={() => setCopia(null)} ancho="980px">
       <div className="copia-pres">
         <div className="copia-mandos">
           {esCopia && (
-            <Campo etiqueta="Año destino">
-              <select value={copia.destino} onChange={(e) => cambiar({ destino: Number(e.target.value) })}>
-                {aniosDestino.map((a) => <option key={a} value={a}>{a}</option>)}
+            <Campo etiqueta="Plan destino">
+              <select value={copia.destino} onChange={(e) => cambiar({ destino: e.target.value })}>
+                <option value="">Elige el plan…</option>
+                <optgroup label="Ordinario">
+                  {destinos.filter((p) => p.tipo === 'ordinario').map((p) => <option key={p.id} value={p.id}>Ordinario {p.anio}</option>)}
+                </optgroup>
+                <optgroup label="Extraordinarios">
+                  {destinos.filter((p) => p.tipo === 'extraordinario').map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                </optgroup>
               </select>
             </Campo>
           )}
@@ -448,7 +600,7 @@ function VentanaCopia({ copia, setCopia, anio, anios, confirmar, onHecho, onErro
         <p className="tenue nota">
           Escribe el porcentaje y pulsa «Aplicar a todas». Puedes usar un número negativo para recortar.
           Después corrige a mano las partidas que necesiten otro importe, o desmárcalas para dejarlas fuera.
-          {esCopia && yaExisten > 0 && ` ${yaExisten} subcuentas ya tienen partida en ${copia.destino} y no se tocan.`}
+          {esCopia && yaExisten > 0 && ` ${yaExisten} subcuentas ya tienen partida en el plan destino y no se tocan.`}
         </p>
         <Aviso onCerrar={() => setError('')}>{error}</Aviso>
 
@@ -459,7 +611,7 @@ function VentanaCopia({ copia, setCopia, anio, anios, confirmar, onHecho, onErro
                 <tr>
                   <th className="col-check"> </th>
                   <th>Subcuenta</th>
-                  <th className="num">{esCopia ? `Importe ${anio}` : 'Importe actual'}</th>
+                  <th className="num">Importe actual</th>
                   <th className="num">Importe nuevo</th>
                   <th className="num">Dif.</th>
                 </tr>
@@ -511,7 +663,7 @@ function VentanaCopia({ copia, setCopia, anio, anios, confirmar, onHecho, onErro
           <span className="espacio" />
           <button type="button" className="btn btn-suave" onClick={() => setCopia(null)}>Cancelar</button>
           <button type="button" className="btn btn-primario" disabled={guardando || copia.cargando} onClick={guardarTodo}>
-            {guardando ? 'Guardando…' : esCopia ? `Copiar a ${copia.destino}` : 'Guardar ajuste'}
+            {guardando ? 'Guardando…' : esCopia ? 'Copiar al plan' : 'Guardar ajuste'}
           </button>
         </div>
       </div>
