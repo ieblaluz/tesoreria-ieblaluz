@@ -36,7 +36,9 @@ export default function Inicio({ perfil, config, menu, ir, puede }) {
         .then(({ data }) => setAvisos((a) => ({ ...a, banco: data?.length || 0 })), () => {})
     }
     if (puede('presupuesto')) {
-      supabase.from('v_presupuesto').select('id').eq('anio', new Date().getFullYear()).lt('diferencia', 0)
+      // Ordinario del año en curso + cualquier extraordinario abierto (las obras no se ciñen a un año)
+      supabase.from('v_presupuesto').select('id').lt('diferencia', 0).eq('plan_cerrado', false)
+        .or(`and(plan_tipo.eq.ordinario,anio.eq.${new Date().getFullYear()}),plan_tipo.eq.extraordinario`)
         .then(({ data }) => setAvisos((a) => ({ ...a, presupuesto: data?.length || 0 })), () => {})
     }
   }, []) // eslint-disable-line

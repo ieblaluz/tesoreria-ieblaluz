@@ -26,7 +26,7 @@ const gastosPagadosDe = (desde, hasta) => traerTodo(() => supabase.from('v_gasto
   .gte('fecha_pago', desde).lte('fecha_pago', hasta).order('id'))
 
 const gastosDe = (desde, hasta, porPago) => traerTodo(() => supabase.from('v_gastos')
-  .select('id,fecha,fecha_pago,mes,trimestre,modalidad,monto,factura,concepto,subcuenta_id,nro_subcuenta,subcuenta,nro_cuenta,ministerio,proveedor_id,proveedor,cif_nie')
+  .select('id,fecha,fecha_pago,mes,trimestre,modalidad,monto,factura,concepto,subcuenta_id,nro_subcuenta,subcuenta,nro_cuenta,ministerio,proveedor_id,proveedor,cif_nie,plan_id')
   .gte(porPago ? 'fecha_pago' : 'fecha', desde).lte(porPago ? 'fecha_pago' : 'fecha', hasta).order('id'))
 const trimestreDe = (f) => Math.floor((Number(String(f).slice(5, 7)) - 1) / 3)
 
@@ -557,14 +557,25 @@ export function ReporteProveedor({ config }) {
 export function PresupuestoAnual({ config }) {
   const cuentas = useCatalogo('cuentas', 'id,nro,ministerio', 'nro')
   const subcuentas = useCatalogo('subcuentas', 'id,nro,nombre,cuenta_id', 'nro')
-  const [f, setF] = useState({ anio: ANIO, cuentas: [], subcuentas: [] })
+  const planes = useCatalogo('presupuesto_planes', 'id,nombre,tipo,anio,cerrado', 'nombre')
+  const [f, setF] = useState({ anio: ANIO, plan: '', cuentas: [], subcuentas: [] })
   const anio = f.anio
+  // Sin plan elegido se usa el ordinario del año; un extraordinario no se ciñe al año
+  const planSel = planes.find((p) => p.id === f.plan)
+    || planes.find((p) => p.tipo === 'ordinario' && p.anio === anio) || null
+  const esExtra = planSel?.tipo === 'extraordinario'
 
   async function construir() {
-    const [{ data: pres, error }, gas] = await Promise.all([
-      supabase.from('v_presupuesto').select('subcuenta_id,monto,nro_cuenta,ministerio,nro_subcuenta,subcuenta').eq('anio', anio),
-      gastosDe(`${anio}-01-01`, `${anio}-12-31`)])
+    if (!planSel) throw new Error(`No hay un presupuesto ordinario de ${anio}. Créalo o elige otro plan.`)
+    const desde = esExtra ? '2000-01-01' : `${anio}-01-01`
+    const hasta = esExtra ? '2100-12-31' : `${anio}-12-31`
+    const [{ data: pres, error }, gasTodos] = await Promise.all([
+      supabase.from('v_presupuesto').select('subcuenta_id,monto,nro_cuenta,ministerio,nro_subcuenta,subcuenta')
+        .eq('plan_id', planSel.id),
+      gastosDe(desde, hasta)])
     if (error) throw error
+    // Solo los gastos imputados a este plan
+    const gas = gasTodos.filter((g) => g.plan_id === planSel.id)
     const m = new Map()
     const fila = (x) => {
       if (!m.has(x.subcuenta_id)) m.set(x.subcuenta_id, { cta: x.nro_cuenta, ministerio: x.ministerio, sub: x.nro_subcuenta, nombre: x.subcuenta, meses: Array(12).fill(0), pre: 0 })
@@ -580,14 +591,17 @@ export function PresupuestoAnual({ config }) {
     const totMes = MESES.map((_, i) => suma(filas.map((x) => x.meses[i])))
     const totG = suma(totMes), totP = suma(filas.map((x) => x.pre))
     return {
-      titulo: 'Presupuesto anual', hoja: `Presupuesto ${anio}`, horizontal: true, compacto: true,
-      archivo: nombreReporte(`Presupuesto ${anio}`),
-      meta: [['Año', String(anio)], ...(ctasSel.length ? [['Cuentas', ctasSel.join(', ')]] : []), ...(subSel.length ? [['Subcuentas', subSel.join(', ')]] : [])],
+      titulo: esExtra ? `Presupuesto · ${planSel.nombre}` : 'Presupuesto anual',
+      hoja: esExtra ? planSel.nombre.slice(0, 28) : `Presupuesto ${anio}`, horizontal: true, compacto: true,
+      archivo: nombreReporte(esExtra ? `Presupuesto ${planSel.nombre}` : `Presupuesto ${anio}`),
+      meta: [['Presupuesto', esExtra ? planSel.nombre : `Ordinario ${anio}`],
+        ...(esExtra ? [] : [['Año', String(anio)]]),
+        ...(ctasSel.length ? [['Cuentas', ctasSel.join(', ')]] : []), ...(subSel.length ? [['Subcuentas', subSel.join(', ')]] : [])],
       tablas: [{
         columnas: [{ t: 'Cta', ancho: 6 }, { t: 'Ministerio', ancho: 26 }, { t: 'Subcta', ancho: 7 }, { t: 'Subcuenta', ancho: 30 },
           ...MESES.map((n) => ({ t: n, tipo: 'dinero', ancho: 11 })),
           { t: 'Total gastos', tipo: 'dinero' }, { t: 'Presupuesto', tipo: 'dinero' }, { t: 'Saldo', tipo: 'dinero' }],
-        vacio: 'No hay presupuesto ni gastos en este año.',
+        vacio: 'No hay partidas ni gastos en este presupuesto.',
         filas: [
           ...filas.map((x) => {
             const g = suma(x.meses)
@@ -600,8 +614,18 @@ export function PresupuestoAnual({ config }) {
   }
 
   return (
-    <SeccionReporte construir={construir} config={config} nota="Saldo = presupuesto − gastos. Un saldo negativo indica que se superó lo presupuestado.">
-      <SelectorAnio valor={anio} onCambio={(v) => setF({ ...f, anio: v })} />
+    <SeccionReporte construir={construir} config={config}
+      nota="Saldo = presupuesto − gastos. Un saldo negativo indica que se superó lo presupuestado. Los presupuestos extraordinarios recogen todos sus gastos, sean del año que sean.">
+      <Campo etiqueta="Presupuesto">
+        <select value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}>
+          <option value="">Ordinario del año elegido</option>
+          <optgroup label="Extraordinarios">
+            {planes.filter((p) => p.tipo === 'extraordinario').map((p) =>
+              <option key={p.id} value={p.id}>{p.nombre}{p.cerrado ? ' (cerrado)' : ''}</option>)}
+          </optgroup>
+        </select>
+      </Campo>
+      {!esExtra && <SelectorAnio valor={anio} onCambio={(v) => setF({ ...f, anio: v })} />}
       <Campo etiqueta="Cuentas">
         <MultiSelect opciones={cuentas.map((c) => ({ id: c.id, etiqueta: `${c.nro} · ${c.ministerio}` }))} seleccion={f.cuentas}
           onCambio={(v) => setF({ ...f, cuentas: v, subcuentas: [] })} etiquetaTodas="Todas" />
