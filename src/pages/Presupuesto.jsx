@@ -45,9 +45,14 @@ export default function Presupuesto() {
   const [sel, setSel] = useState(null) // null = sin seleccionar · Set de ids cuando está activo
   const [msg, setMsg] = useState(null)
   const [confirmar, dialogo] = useConfirmar()
-  const todos = planId === 'todos'
+  // Vistas conjuntas: todos, solo ordinarios o solo extraordinarios
+  const AGREGADOS = { todos: null, ordinarios: 'ordinario', extraordinarios: 'extraordinario' }
+  const todos = planId in AGREGADOS
+  const tipoAgregado = todos ? AGREGADOS[planId] : null
   const plan = todos ? null : (planes.find((p) => p.id === planId) || null)
-  const nombrePlan = todos ? 'Todos los presupuestos'
+  const nombrePlan = planId === 'todos' ? 'Todos los presupuestos'
+    : planId === 'ordinarios' ? 'Todos los ordinarios'
+    : planId === 'extraordinarios' ? 'Todos los extraordinarios'
     : plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : ''
   const anio = plan?.anio || Number(String(plan?.fecha_aprobacion || '').slice(0, 4)) || anioActual
 
@@ -65,7 +70,9 @@ export default function Presupuesto() {
   const cargar = useCallback(async () => {
     if (!planId) return setFilas([])
     let q = supabase.from('v_presupuesto').select('*')
-    if (planId !== 'todos') q = q.eq('plan_id', planId)
+    if (planId === 'ordinarios') q = q.eq('plan_tipo', 'ordinario')
+    else if (planId === 'extraordinarios') q = q.eq('plan_tipo', 'extraordinario')
+    else if (planId !== 'todos') q = q.eq('plan_id', planId)
     const { data, error } = await q.order('plan_tipo').order('plan').order('nro_cuenta').order('nro_subcuenta')
     if (error) return setMsg({ t: 'error', m: mensajeError(error) })
     setFilas(data || [])
@@ -210,6 +217,8 @@ export default function Presupuesto() {
         <h1>Presupuesto</h1>
         <select className="selector-plan" value={planId} onChange={(e) => { setPlanId(e.target.value); setSel(null) }} aria-label="Plan de presupuesto">
           <option value="todos">Todos los presupuestos</option>
+          <option value="ordinarios">Todos los ordinarios</option>
+          <option value="extraordinarios">Todos los extraordinarios</option>
           <optgroup label="Ordinario">
             {planes.filter((p) => p.tipo === 'ordinario').map((p) => <option key={p.id} value={p.id}>Ordinario {p.anio}</option>)}
           </optgroup>
@@ -252,7 +261,7 @@ export default function Presupuesto() {
       <Aviso tipo={msg?.t} onCerrar={() => setMsg(null)}>{msg?.m}</Aviso>
 
       {todos && vista === 'partidas' && (
-        <p className="tenue nota">Vista conjunta de todos los presupuestos. Para añadir, ajustar o copiar partidas, elige antes uno concreto.</p>
+        <p className="tenue nota">Vista conjunta ({nombrePlan.toLowerCase()}). Para añadir, ajustar o copiar partidas, elige antes un presupuesto concreto.</p>
       )}
 
       {vista === 'partidas' && !todos && fuera.length > 0 && (
@@ -294,11 +303,11 @@ export default function Presupuesto() {
       )}
 
       {vista === 'analisis' ? (
-        !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} plan={plan} todos={todos} />
+        !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} plan={plan} todos={todos} tipoAgregado={tipoAgregado} />
       ) : (<>
 
       {!filas ? <Cargando /> : filas.length === 0 ? (
-        <p className="vacio">{todos ? 'No hay ningún presupuesto con partidas.' : `«${nombrePlan}» no tiene partidas todavía.`} Añádelas o copia las de otro plan.</p>
+        <p className="vacio">{todos ? 'No hay ningún presupuesto con partidas en esta vista.' : `«${nombrePlan}» no tiene partidas todavía.`} Añádelas o copia las de otro plan.</p>
       ) : (
         <div className="tabla-envoltura">
           <table className="tabla presupuesto">
