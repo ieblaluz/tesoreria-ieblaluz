@@ -125,7 +125,7 @@ function Lineas({ serie, ritmoMes }) {
 }
 
 // ---------- Vista principal ----------
-export default function AnalisisPresupuesto({ filas, anio, plan }) {
+export default function AnalisisPresupuesto({ filas, anio, plan, todos = false }) {
   const [gastos, setGastos] = useState(null)
   const [error, setError] = useState('')
   const [cuenta, setCuenta] = useState('')   // nro de cuenta elegida, '' = todo
@@ -133,12 +133,13 @@ export default function AnalisisPresupuesto({ filas, anio, plan }) {
 
   useEffect(() => {
     setGastos(null); setError('')
-    if (!plan?.id) return setGastos([])
-    // Solo lo realmente pagado y solo lo imputado a este plan
-    traerTodo(() => supabase.from('v_gastos').select('subcuenta_id,mes,monto,nro_cuenta')
-      .eq('plan_id', plan.id).not('fecha_pago', 'is', null).order('id'))
-      .then(setGastos).catch((e) => setError(mensajeError(e)))
-  }, [plan?.id])
+    if (!todos && !plan?.id) return setGastos([])
+    // Solo lo realmente pagado, y solo lo imputado a algún presupuesto
+    traerTodo(() => {
+      const q = supabase.from('v_gastos').select('subcuenta_id,mes,monto,nro_cuenta,plan_id').not('fecha_pago', 'is', null)
+      return (todos ? q.not('plan_id', 'is', null) : q.eq('plan_id', plan.id)).order('id')
+    }).then(setGastos).catch((e) => setError(mensajeError(e)))
+  }, [plan?.id, todos])
 
   const cuentas = useMemo(() => {
     const m = new Map()
@@ -158,24 +159,37 @@ export default function AnalisisPresupuesto({ filas, anio, plan }) {
     ? { nombre: `${subSel.nro_subcuenta} · ${subSel.subcuenta}`, monto: Number(subSel.monto), ejecutado: Number(subSel.ejecutado), ids: [subSel.subcuenta_id] }
     : cuentaSel
       ? { nombre: `${cuentaSel.nro} · ${cuentaSel.nombre}`, monto: cuentaSel.monto, ejecutado: cuentaSel.ejecutado, ids: cuentaSel.subs.map((s) => s.subcuenta_id) }
-      : { nombre: plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : 'Todo el presupuesto', monto: suma(filas.map((f) => f.monto)), ejecutado: suma(filas.map((f) => f.ejecutado)), ids: filas.map((f) => f.subcuenta_id) }
+      : { nombre: todos ? 'Todos los presupuestos'
+          : plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : 'Todo el presupuesto', monto: suma(filas.map((f) => f.monto)), ejecutado: suma(filas.map((f) => f.ejecutado)), ids: filas.map((f) => f.subcuenta_id) }
 
   const ejecutadoPc = ambito.monto > 0 ? (ambito.ejecutado / ambito.monto) * 100 : 0
 
   // Ritmo del año: si el año ya terminó, 100 %; si aún no ha empezado, 0 %
   const hoyD = new Date()
-  const anual = plan?.tipo === 'ordinario'
+  const anual = !todos && plan?.tipo === 'ordinario'
   const ritmo = !anual ? 100 : anio < hoyD.getFullYear() ? 100 : anio > hoyD.getFullYear() ? 0
     : ((hoyD - new Date(anio, 0, 1)) / (new Date(anio + 1, 0, 1) - new Date(anio, 0, 1))) * 100
   const mesActual = anio === hoyD.getFullYear() ? hoyD.getMonth() : 11
 
   // Reparto: subcuentas si hay ministerio elegido, ministerios si no
-  const trozosPresupuesto = subSel ? [] : cuentaSel
+  // Viendo todos los presupuestos, el primer reparto es por plan: dice cuánto pesa cada uno
+  const porPlan = todos && !cuentaSel && !subSel
+  const agruparPlan = (campo) => {
+    const m = new Map()
+    for (const f of filas) {
+      const k = f.plan || '—'
+      m.set(k, (m.get(k) || 0) + Number(f[campo] || 0))
+    }
+    return [...m.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])
+      .map(([nombre, valor]) => ({ nombre, valor }))
+  }
+
+  const trozosPresupuesto = porPlan ? agruparPlan('monto') : subSel ? [] : cuentaSel
     ? cuentaSel.subs.filter((s) => Number(s.monto) > 0).sort((a, b) => b.monto - a.monto)
       .map((s) => ({ nombre: `${s.nro_subcuenta} · ${s.subcuenta}`, valor: Number(s.monto), id: s.subcuenta_id }))
     : cuentas.filter((c) => c.monto > 0).map((c) => ({ nombre: `${c.nro} · ${c.nombre}`, valor: c.monto, nro: c.nro }))
 
-  const trozosGasto = subSel ? [] : cuentaSel
+  const trozosGasto = porPlan ? agruparPlan('ejecutado') : subSel ? [] : cuentaSel
     ? cuentaSel.subs.filter((s) => Number(s.ejecutado) > 0).sort((a, b) => b.ejecutado - a.ejecutado)
       .map((s) => ({ nombre: `${s.nro_subcuenta} · ${s.subcuenta}`, valor: Number(s.ejecutado), id: s.subcuenta_id }))
     : cuentas.filter((c) => c.ejecutado > 0).sort((a, b) => b.ejecutado - a.ejecutado)
@@ -257,14 +271,14 @@ export default function AnalisisPresupuesto({ filas, anio, plan }) {
           <>
             <section className="panel tarjeta-grafico">
               <h2>Reparto del presupuesto</h2>
-              <p className="tenue nota">Qué parte del total previsto se lleva cada {cuentaSel ? 'subcuenta' : 'ministerio'}.</p>
-              <Anillo datos={trozosPresupuesto} onElegir={elegirTrozo} vacio="No hay importes presupuestados." />
+              <p className="tenue nota">Qué parte del total previsto se lleva cada {porPlan ? 'presupuesto' : cuentaSel ? 'subcuenta' : 'ministerio'}.</p>
+              <Anillo datos={trozosPresupuesto} onElegir={porPlan ? undefined : elegirTrozo} vacio="No hay importes presupuestados." />
             </section>
 
             <section className="panel tarjeta-grafico">
               <h2>Reparto del gasto</h2>
-              <p className="tenue nota">Dónde ha ido realmente el gasto de {anio}.</p>
-              <Anillo datos={trozosGasto} onElegir={elegirTrozo} vacio="Todavía no hay gastos registrados." />
+              <p className="tenue nota">Dónde ha ido realmente el gasto{anual ? ` de ${anio}` : ''}.</p>
+              <Anillo datos={trozosGasto} onElegir={porPlan ? undefined : elegirTrozo} vacio="Todavía no hay gastos registrados." />
             </section>
           </>
         )}
