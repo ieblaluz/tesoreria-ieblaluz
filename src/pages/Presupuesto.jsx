@@ -11,6 +11,7 @@ const REDONDEOS = [
   { id: 'cinco', etiqueta: 'A 5 €', paso: 5 },
   { id: 'diez', etiqueta: 'A 10 €', paso: 10 },
 ]
+const suma = (a) => a.reduce((t, x) => t + Number(x || 0), 0)
 const redondear = (n, id) => {
   const paso = REDONDEOS.find((r) => r.id === id)?.paso || 0.01
   return Math.round(n / paso) * paso
@@ -38,6 +39,8 @@ export default function Presupuesto() {
   const [editando, setEditando] = useState(null)
   const [copia, setCopia] = useState(null)
   const [vista, setVista] = useState('partidas')
+  const [fuera, setFuera] = useState([])      // gastos en subcuentas sin partida este año
+  const [verFuera, setVerFuera] = useState(false)
   const [sel, setSel] = useState(null) // null = sin seleccionar · Set de ids cuando está activo
   const [msg, setMsg] = useState(null)
   const [confirmar, dialogo] = useConfirmar()
@@ -53,6 +56,8 @@ export default function Presupuesto() {
       .order('nro_cuenta').order('nro_subcuenta')
     if (error) return setMsg({ t: 'error', m: mensajeError(error) })
     setFilas(data || [])
+    const { data: sinPres } = await supabase.from('v_gastos_sin_presupuesto').select('*').eq('anio', anio)
+    setFuera(sinPres || [])
   }, [anio])
 
   useEffect(() => {
@@ -129,6 +134,24 @@ export default function Presupuesto() {
   const totalSel = seleccionadas.reduce((s, f) => s + Number(f.monto), 0)
   const conGasto = seleccionadas.filter((f) => Number(f.ejecutado) > 0).length
 
+  // Crea una partida con importe 0 para cada subcuenta que tiene gastos pero no presupuesto
+  async function crearPartidasFuera() {
+    const r = await confirmar({
+      titulo: `¿Crear ${fuera.length} ${fuera.length === 1 ? 'partida' : 'partidas'} con 0 €?`,
+      textoSi: 'Sí, crearlas', pin: true,
+      mensaje: <>Se añadirán al presupuesto {anio} con importe <b>0,00 €</b>, para que sus gastos queden a la vista.
+        Luego puedes ponerles el importe que corresponda.</>,
+    })
+    if (!r) return
+    const { data, error } = await supabase.rpc('presupuesto_aplicar', {
+      p_pin: r.pin, p_anio: anio, p_solo_nuevas: true,
+      p_lineas: fuera.map((x) => ({ subcuenta_id: x.subcuenta_id, monto: 0 })),
+    })
+    if (error) return setMsg({ t: 'error', m: mensajeError(error) })
+    setVerFuera(false); setMsg({ t: 'ok', m: `Se crearon ${data} partidas con importe 0.` })
+    cargar(); cargarAnios()
+  }
+
   async function borrarLote() {
     if (!seleccionadas.length) return
     const r = await confirmar({
@@ -182,6 +205,43 @@ export default function Presupuesto() {
         </p>
       )}
       <Aviso tipo={msg?.t} onCerrar={() => setMsg(null)}>{msg?.m}</Aviso>
+
+      {vista === 'partidas' && fuera.length > 0 && (
+        <div className="aviso-fuera">
+          <div className="aviso-fuera-cab">
+            <span className="confirmacion-icono" aria-hidden="true">!</span>
+            <p>
+              Hay <b>{fuera.length}</b> {fuera.length === 1 ? 'subcuenta' : 'subcuentas'} con gastos en {anio} que no tienen partida
+              en el presupuesto, por un total de <b>{dinero(suma(fuera.map((x) => x.total)))}</b>. Esos gastos no se controlan aquí.
+            </p>
+            <span className="espacio" />
+            <button className="btn-texto" onClick={() => setVerFuera(!verFuera)}>{verFuera ? 'Ocultar' : 'Ver cuáles'}</button>
+            <button className="btn btn-suave" onClick={crearPartidasFuera}>Crear sus partidas con 0 €</button>
+          </div>
+          {verFuera && (
+            <div className="tabla-envoltura">
+              <table className="tabla">
+                <thead><tr><th>Subcuenta</th><th>Ministerio</th><th className="num">Gastos</th><th className="num">Total</th><th /></tr></thead>
+                <tbody>
+                  {fuera.map((x) => (
+                    <tr key={x.subcuenta_id}>
+                      <td>{x.nro_subcuenta} · {x.subcuenta}</td>
+                      <td className="tenue">{x.nro_cuenta} · {x.ministerio}</td>
+                      <td className="num">{x.n_gastos}</td>
+                      <td className="num">{dinero(x.total)}</td>
+                      <td className="acciones">
+                        <button className="btn-texto" onClick={() => setEditando({ subcuenta_id: x.subcuenta_id, monto: '', comentario: '' })}>
+                          Añadir partida
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {vista === 'analisis' ? (
         !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} />
