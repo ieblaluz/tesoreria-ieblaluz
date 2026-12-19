@@ -5,8 +5,11 @@ export const TABLAS = [
   ['configuracion', 'Configuración'], ['roles', 'Roles'], ['permisos', 'Permisos'], ['perfiles', 'Usuarios'],
   ['hermanos', 'Hermanos'], ['pagadores', 'Pagadores'], ['grupos_ingreso', 'Grupos de ingreso'], ['contadores', 'Contadores'],
   ['autorizadores', 'Autorizadores'], ['proveedores', 'Proveedores'], ['cuentas', 'Cuentas'], ['subcuentas', 'Subcuentas'],
-  ['presupuestos', 'Presupuestos'], ['ingresos', 'Ingresos'], ['gastos', 'Gastos'],
+  ['presupuesto_planes', 'Planes de presupuesto'], ['presupuestos', 'Presupuestos'],
+  ['ingresos', 'Ingresos'], ['gastos', 'Gastos'],
   ['movimientos_caja', 'Caja y banco'], ['tablon_semanal', 'Tablón'],
+  ['extractos', 'Extractos del banco'], ['movimientos_banco', 'Movimientos del banco'], ['reglas_banco', 'Reglas del banco'],
+  ['pagos_programados', 'Pagos programados'], ['pagos_realizados', 'Pagos realizados'], ['recibos', 'Recibos emitidos'],
 ]
 const ORDEN = { permisos: 'rol_id' }
 
