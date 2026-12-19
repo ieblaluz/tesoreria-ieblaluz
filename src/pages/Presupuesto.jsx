@@ -45,13 +45,15 @@ export default function Presupuesto() {
   const [sel, setSel] = useState(null) // null = sin seleccionar · Set de ids cuando está activo
   const [msg, setMsg] = useState(null)
   const [confirmar, dialogo] = useConfirmar()
-  const plan = planes.find((p) => p.id === planId) || null
-  const nombrePlan = plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : ''
+  const todos = planId === 'todos'
+  const plan = todos ? null : (planes.find((p) => p.id === planId) || null)
+  const nombrePlan = todos ? 'Todos los presupuestos'
+    : plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : ''
   const anio = plan?.anio || Number(String(plan?.fecha_aprobacion || '').slice(0, 4)) || anioActual
 
   // Planes: el ordinario de cada año y los extraordinarios (obras aprobadas aparte)
   const cargarPlanes = useCallback(async () => {
-    const { data } = await supabase.from('presupuesto_planes').select('*')
+    const { data } = await supabase.from('v_planes').select('*')
       .order('tipo').order('anio', { ascending: false }).order('nombre')
     const lista = data || []
     setPlanes(lista)
@@ -62,8 +64,9 @@ export default function Presupuesto() {
 
   const cargar = useCallback(async () => {
     if (!planId) return setFilas([])
-    const { data, error } = await supabase.from('v_presupuesto').select('*').eq('plan_id', planId)
-      .order('nro_cuenta').order('nro_subcuenta')
+    let q = supabase.from('v_presupuesto').select('*')
+    if (planId !== 'todos') q = q.eq('plan_id', planId)
+    const { data, error } = await q.order('plan_tipo').order('plan').order('nro_cuenta').order('nro_subcuenta')
     if (error) return setMsg({ t: 'error', m: mensajeError(error) })
     setFilas(data || [])
     // Gastos que no consumen ningún presupuesto (sin plan asignado)
@@ -78,11 +81,14 @@ export default function Presupuesto() {
   }, [cargarPlanes])
   useEffect(() => { cargar() }, [cargar])
 
+  // Con un plan elegido se agrupa por ministerio; viendo todos, primero por plan
   const grupos = useMemo(() => {
     const g = []
     for (const f of filas || []) {
-      let c = g.find((x) => x.nro === f.nro_cuenta)
-      if (!c) g.push(c = { nro: f.nro_cuenta, nombre: f.ministerio, filas: [], monto: 0, ejecutado: 0, pendiente: 0 })
+      const clave = (f.plan_id || '') + '|' + f.nro_cuenta
+      let c = g.find((x) => x.clave === clave)
+      if (!c) g.push(c = { clave, plan_id: f.plan_id, plan: f.plan, nro: f.nro_cuenta, nombre: f.ministerio,
+        filas: [], monto: 0, ejecutado: 0, pendiente: 0 })
       c.filas.push(f); c.monto += Number(f.monto); c.ejecutado += Number(f.ejecutado); c.pendiente += Number(f.pendiente || 0)
     }
     return g
@@ -203,6 +209,7 @@ export default function Presupuesto() {
       <div className="titulo-accion">
         <h1>Presupuesto</h1>
         <select className="selector-plan" value={planId} onChange={(e) => { setPlanId(e.target.value); setSel(null) }} aria-label="Plan de presupuesto">
+          <option value="todos">Todos los presupuestos</option>
           <optgroup label="Ordinario">
             {planes.filter((p) => p.tipo === 'ordinario').map((p) => <option key={p.id} value={p.id}>Ordinario {p.anio}</option>)}
           </optgroup>
@@ -229,9 +236,10 @@ export default function Presupuesto() {
         ) : (
           <>
             <button className="btn btn-suave" onClick={() => setSel(new Set())} disabled={!filas?.length}>Seleccionar</button>
-            <button className="btn btn-suave" onClick={() => abrirCopia('ajustar')} disabled={!filas?.length}>Ajustar %</button>
-            <button className="btn btn-suave" onClick={() => abrirCopia('copiar')} disabled={!filas?.length}>Copiar a otro año</button>
-            <button className="btn btn-primario" onClick={() => setEditando({ subcuenta_id: '', monto: '', comentario: '' })}>Añadir partida</button>
+            <button className="btn btn-suave" onClick={() => abrirCopia('ajustar')} disabled={!filas?.length || todos}>Ajustar %</button>
+            <button className="btn btn-suave" onClick={() => abrirCopia('copiar')} disabled={!filas?.length || todos}>Copiar a otro plan</button>
+            <button className="btn btn-primario" disabled={todos}
+              onClick={() => setEditando({ subcuenta_id: '', monto: '', comentario: '' })}>Añadir partida</button>
           </>
         )}
       </div>
@@ -243,7 +251,11 @@ export default function Presupuesto() {
       )}
       <Aviso tipo={msg?.t} onCerrar={() => setMsg(null)}>{msg?.m}</Aviso>
 
-      {vista === 'partidas' && fuera.length > 0 && (
+      {todos && vista === 'partidas' && (
+        <p className="tenue nota">Vista conjunta de todos los presupuestos. Para añadir, ajustar o copiar partidas, elige antes uno concreto.</p>
+      )}
+
+      {vista === 'partidas' && !todos && fuera.length > 0 && (
         <div className="aviso-fuera">
           <div className="aviso-fuera-cab">
             <span className="confirmacion-icono" aria-hidden="true">!</span>
@@ -282,11 +294,11 @@ export default function Presupuesto() {
       )}
 
       {vista === 'analisis' ? (
-        !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} plan={plan} />
+        !filas ? <Cargando /> : <AnalisisPresupuesto filas={filas} anio={anio} plan={plan} todos={todos} />
       ) : (<>
 
       {!filas ? <Cargando /> : filas.length === 0 ? (
-        <p className="vacio">«{nombrePlan}» no tiene partidas todavía. Añádelas o copia las de otro plan.</p>
+        <p className="vacio">{todos ? 'No hay ningún presupuesto con partidas.' : `«${nombrePlan}» no tiene partidas todavía.`} Añádelas o copia las de otro plan.</p>
       ) : (
         <div className="tabla-envoltura">
           <table className="tabla presupuesto">
@@ -300,8 +312,13 @@ export default function Presupuesto() {
               )}
               <th>Subcuenta</th><th className="num">Presupuestado</th><th className="num">Pagado</th><th className="num">Pendiente</th><th className="num">Diferencia</th><th className="col-avance">Avance</th>
             </tr></thead>
-            {grupos.map((c) => (
-              <tbody key={c.nro}>
+            {grupos.map((c, i) => (
+              <tbody key={c.clave}>
+                {todos && c.plan_id !== grupos[i - 1]?.plan_id && (
+                  <tr className="fila-plan">
+                    <td colSpan={seleccionando ? 7 : 6}>{c.plan}</td>
+                  </tr>
+                )}
                 <tr className="fila-cuenta">
                   {seleccionando && (
                     <td className="col-check">
@@ -413,12 +430,15 @@ function GestionPlanes({ planes, confirmar, onCerrar, onCambio, onError, onOk })
   }
 
   async function borrar(p) {
-    const ok = await confirmar({ titulo: `¿Borrar «${p.nombre}»?`, textoSi: 'Sí, borrar', peligro: true,
-      mensaje: <>Se borrarán sus partidas. Los gastos imputados a este plan <b>no se borran</b>: quedarán sin presupuesto asignado.</> })
-    if (!ok) return
-    const { error } = await supabase.from('presupuesto_planes').delete().eq('id', p.id)
+    const r = await confirmar({ titulo: `¿Borrar «${p.nombre}»?`, textoSi: 'Sí, borrar', peligro: true, pin: true,
+      mensaje: <>Se borrarán sus <b>{p.n_partidas ?? 0}</b> partidas.
+        {p.n_gastos > 0 && <> Sus <b>{p.n_gastos}</b> gastos <b>no se borran</b>: quedarán sin presupuesto asignado
+          y podrás imputarlos a otro plan.</>}</> })
+    if (!r) return
+    const { data, error } = await supabase.rpc('plan_borrar', { p_pin: r.pin, p_id: p.id })
     if (error) return onError(mensajeError(error))
-    onOk('Plan borrado.'); onCambio()
+    onOk(`Plan borrado${data?.gastos ? `; ${data.gastos} gastos quedaron sin presupuesto` : ''}.`)
+    onCambio()
   }
 
   return (
@@ -431,17 +451,18 @@ function GestionPlanes({ planes, confirmar, onCerrar, onCambio, onError, onOk })
           </p>
           <div className="tabla-envoltura">
             <table className="tabla">
-              <thead><tr><th>Plan</th><th>Tipo</th><th>Aprobado</th><th>Estado</th><th /></tr></thead>
+              <thead><tr><th>Plan</th><th>Tipo</th><th className="num">Aprobado</th><th>Aprobación</th><th>Estado</th><th /></tr></thead>
               <tbody>
                 {planes.map((p) => (
                   <tr key={p.id}>
                     <td>{p.nombre}{p.comentario && <small className="sub">{p.comentario}</small>}</td>
                     <td className="tenue">{p.tipo === 'ordinario' ? `Ordinario ${p.anio}` : 'Extraordinario'}</td>
+                    <td className="num">{p.aprobado != null ? dinero(p.aprobado) : '—'}<small className="sub">{p.n_partidas ?? 0} partidas · {p.n_gastos ?? 0} gastos</small></td>
                     <td>{p.fecha_aprobacion ? fmtFecha(p.fecha_aprobacion) : '—'}</td>
                     <td>{p.cerrado ? <span className="etiqueta-pendiente">Cerrado</span> : 'Abierto'}</td>
                     <td className="acciones">
                       <button className="btn-texto" onClick={() => setEdit({ ...p, fecha_aprobacion: p.fecha_aprobacion || '', comentario: p.comentario || '' })}>Editar</button>
-                      {p.tipo !== 'ordinario' && <button className="btn-texto peligro" onClick={() => borrar(p)}>Borrar</button>}
+                      <button className="btn-texto peligro" onClick={() => borrar(p)}>Borrar</button>
                     </td>
                   </tr>
                 ))}
