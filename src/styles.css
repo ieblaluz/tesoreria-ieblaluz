@@ -844,3 +844,7 @@ th.ordenable:hover { color: var(--primario); }
 .aviso-fuera .confirmacion-icono { background: #B7791F; color: #fff; flex-shrink: 0; }
 .aviso-fuera .tabla-envoltura { max-height: 300px; overflow: auto; background: #fff; }
 @media (max-width: 760px) { .aviso-fuera-cab .btn, .aviso-fuera-cab .btn-texto { flex: 1 1 auto; } }
+
+/* ---------- Presupuesto: selector de plan ---------- */
+.selector-plan { max-width: 280px; }
+.btn-texto.peligro { color: var(--peligro, #B42318); }
