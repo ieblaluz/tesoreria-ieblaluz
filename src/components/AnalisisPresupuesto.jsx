@@ -133,8 +133,10 @@ export default function AnalisisPresupuesto({ filas, anio }) {
 
   useEffect(() => {
     setGastos(null); setError('')
+    // Solo lo realmente pagado: un gasto pendiente todavía no consume presupuesto
     traerTodo(() => supabase.from('v_gastos').select('subcuenta_id,mes,monto,nro_cuenta')
-      .gte('fecha', `${anio}-01-01`).lte('fecha', `${anio}-12-31`).order('id'))
+      .gte('fecha', `${anio}-01-01`).lte('fecha', `${anio}-12-31`)
+      .not('fecha_pago', 'is', null).order('id'))
       .then(setGastos).catch((e) => setError(mensajeError(e)))
   }, [anio])
 
