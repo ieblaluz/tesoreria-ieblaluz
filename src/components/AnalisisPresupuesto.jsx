@@ -125,7 +125,7 @@ function Lineas({ serie, ritmoMes }) {
 }
 
 // ---------- Vista principal ----------
-export default function AnalisisPresupuesto({ filas, anio, plan, todos = false }) {
+export default function AnalisisPresupuesto({ filas, anio, plan, todos = false, tipoAgregado = null }) {
   const [gastos, setGastos] = useState(null)
   const [error, setError] = useState('')
   const [cuenta, setCuenta] = useState('')   // nro de cuenta elegida, '' = todo
@@ -136,10 +136,13 @@ export default function AnalisisPresupuesto({ filas, anio, plan, todos = false }
     if (!todos && !plan?.id) return setGastos([])
     // Solo lo realmente pagado, y solo lo imputado a algún presupuesto
     traerTodo(() => {
-      const q = supabase.from('v_gastos').select('subcuenta_id,mes,monto,nro_cuenta,plan_id').not('fecha_pago', 'is', null)
-      return (todos ? q.not('plan_id', 'is', null) : q.eq('plan_id', plan.id)).order('id')
+      let q = supabase.from('v_gastos').select('subcuenta_id,mes,monto,nro_cuenta,plan_id').not('fecha_pago', 'is', null)
+      if (!todos) q = q.eq('plan_id', plan.id)
+      else if (tipoAgregado) q = q.eq('plan_tipo', tipoAgregado)
+      else q = q.not('plan_id', 'is', null)
+      return q.order('id')
     }).then(setGastos).catch((e) => setError(mensajeError(e)))
-  }, [plan?.id, todos])
+  }, [plan?.id, todos, tipoAgregado])
 
   const cuentas = useMemo(() => {
     const m = new Map()
@@ -159,7 +162,8 @@ export default function AnalisisPresupuesto({ filas, anio, plan, todos = false }
     ? { nombre: `${subSel.nro_subcuenta} · ${subSel.subcuenta}`, monto: Number(subSel.monto), ejecutado: Number(subSel.ejecutado), ids: [subSel.subcuenta_id] }
     : cuentaSel
       ? { nombre: `${cuentaSel.nro} · ${cuentaSel.nombre}`, monto: cuentaSel.monto, ejecutado: cuentaSel.ejecutado, ids: cuentaSel.subs.map((s) => s.subcuenta_id) }
-      : { nombre: todos ? 'Todos los presupuestos'
+      : { nombre: todos ? (tipoAgregado === 'ordinario' ? 'Todos los ordinarios'
+            : tipoAgregado === 'extraordinario' ? 'Todos los extraordinarios' : 'Todos los presupuestos')
           : plan ? (plan.tipo === 'ordinario' ? `Ordinario ${plan.anio}` : plan.nombre) : 'Todo el presupuesto', monto: suma(filas.map((f) => f.monto)), ejecutado: suma(filas.map((f) => f.ejecutado)), ids: filas.map((f) => f.subcuenta_id) }
 
   const ejecutadoPc = ambito.monto > 0 ? (ambito.ejecutado / ambito.monto) * 100 : 0
