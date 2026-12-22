@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { supabase, DOMINIO_INTERNO, mensajeError } from '../supabase'
 import { Aviso } from '../components/ui'
-import { guardarHuella, marcarAbierta } from '../bloqueo'
+import { guardarHuella, marcarAbierta, marcarCerrada } from '../bloqueo'
 
 export default function Login({ config, aviso, limpiarAviso }) {
   const [usuario, setUsuario] = useState('')
@@ -23,11 +23,14 @@ export default function Login({ config, aviso, limpiarAviso }) {
         if (er) throw er
         email = data || `${u}@${DOMINIO_INTERNO}`
       }
+      // Se marca antes de entrar: Supabase emite SIGNED_IN mientras se resuelve esta
+      // llamada, y App mira esta marca para saber si debe mantener el bloqueo.
+      marcarAbierta()
       const { data: ses, error: er } = await supabase.auth.signInWithPassword({ email, password: clave })
       if (er) throw er
-      marcarAbierta()
       await guardarHuella(ses.user.id, clave)
     } catch (er) {
+      marcarCerrada()          // si no se pudo entrar, la marca no debe quedarse puesta
       setError(mensajeError(er))
     } finally {
       setEntrando(false)
