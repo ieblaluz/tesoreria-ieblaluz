@@ -152,16 +152,19 @@ const NIVELES_GASTOS = [
 ]
 export function AnalisisGastos({ config }) {
   const [anio, setAnio] = useState(ANIO)
-  const [f, setF] = useState({ cuentas: [], subcuentas: [], modalidad: '' })
-  const [datos, error] = useDatosAnio('v_gastos', 'id,mes,monto,modalidad,concepto,cuenta_id,nro_cuenta,ministerio,subcuenta_id,nro_subcuenta,subcuenta', anio)
+  const [f, setF] = useState({ cuentas: [], subcuentas: [], modalidad: '', estado: 'pagado' })
+  const [datos, error] = useDatosAnio('v_gastos', 'id,mes,monto,modalidad,concepto,fecha_pago,cuenta_id,nro_cuenta,ministerio,subcuenta_id,nro_subcuenta,subcuenta', anio)
 
   const optCuentas = useMemo(() => opcionesDe(datos, (d) => d.cuenta_id, (d) => `${d.nro_cuenta} · ${d.ministerio}`, (d) => d.nro_cuenta), [datos])
   const optSub = useMemo(() => opcionesDe((datos || []).filter((d) => !f.cuentas.length || f.cuentas.includes(d.cuenta_id)),
     (d) => d.subcuenta_id, (d) => `${d.nro_subcuenta} · ${d.subcuenta}`, (d) => d.nro_subcuenta), [datos, f.cuentas])
+  // Por defecto solo lo pagado: una factura registrada sin pagar todavía no es gasto ejecutado
   const filas = useMemo(() => (datos || []).filter((d) => (!f.cuentas.length || f.cuentas.includes(d.cuenta_id))
-    && (!f.subcuentas.length || f.subcuentas.includes(d.subcuenta_id)) && (!f.modalidad || d.modalidad === f.modalidad)), [datos, f])
+    && (!f.subcuentas.length || f.subcuentas.includes(d.subcuenta_id)) && (!f.modalidad || d.modalidad === f.modalidad)
+    && (f.estado === 'todos' || (f.estado === 'pendiente' ? !d.fecha_pago : !!d.fecha_pago))), [datos, f])
+  const nPendientes = useMemo(() => (datos || []).filter((d) => !d.fecha_pago).length, [datos])
 
-  const meta = [['Año', String(anio)]]
+  const meta = [['Año', String(anio)], ['Estado', f.estado === 'pagado' ? 'Solo pagados' : f.estado === 'pendiente' ? 'Solo pendientes de pago' : 'Pagados y pendientes']]
   if (f.cuentas.length) meta.push(['Cuentas', optCuentas.filter((o) => f.cuentas.includes(o.id)).map((o) => o.etiqueta).join(', ')])
   if (f.subcuentas.length) meta.push(['Subcuentas', optSub.filter((o) => f.subcuentas.includes(o.id)).map((o) => o.etiqueta).join(', ')])
   if (f.modalidad) meta.push(['Modalidad', f.modalidad])
@@ -175,8 +178,18 @@ export function AnalisisGastos({ config }) {
         <Campo etiqueta="Modalidad">
           <select value={f.modalidad} onChange={(e) => setF({ ...f, modalidad: e.target.value })}><option value="">Todas</option><option>Efectivo</option><option>Banco</option></select>
         </Campo>
+        <Campo etiqueta="Estado">
+          <select value={f.estado} onChange={(e) => setF({ ...f, estado: e.target.value })}>
+            <option value="pagado">Solo pagados</option>
+            <option value="pendiente">Solo pendientes de pago</option>
+            <option value="todos">Pagados y pendientes</option>
+          </select>
+        </Campo>
       </div>
       <Aviso>{error}</Aviso>
+      {f.estado === 'pagado' && nPendientes > 0 && (
+        <p className="tenue nota">Hay {nPendientes} {nPendientes === 1 ? 'factura registrada' : 'facturas registradas'} sin pagar que no se suman aquí. Cámbialo en «Estado» para verlas.</p>
+      )}
       {!datos ? <Cargando /> : (
         <TablaDinamica filas={filas} niveles={NIVELES_GASTOS} profundidadInicial={2} config={config}
           titulo="Informe de gastos" hoja={`Gastos ${anio}`} meta={meta} archivo={nombreReporte(`Informe de Gastos ${anio}`)} />
